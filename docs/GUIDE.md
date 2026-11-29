@@ -153,6 +153,20 @@ crb score runs/12/20261127-101500      # judge again (cached judgments are free)
 crb report runs/12/20261127-101500     # rebuild the report only
 ```
 
+## 11. Tune on your own data, not on the benchmark
+
+Do not tune your system on the class sample: its score then stops meaning anything. Build your own
+packs in the same format (for example other ViDoRe V3 domains, or the CRAG validation split) in a
+separate data folder, write `samples/<name>.json` there in the class-v1 format
+(`{"seed": ..., "packs": {"<pack>": {"retrieval": [...], "answer": [...]}}}`), and run:
+
+```
+CRB_DATA=~/my-tune-data crb run --sample <name>
+```
+
+Packs whose name contains `crag` are scored on the CRAG axis, the others on the ViDoRe axes. Runs
+on a custom sample are marked "not comparable" and show no published ranks.
+
 ## Good habits
 
 - Do not tune your system on the sample questions. Run once, read the report, then improve and run again.

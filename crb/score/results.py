@@ -204,6 +204,11 @@ def build(run_dir: Path, judge: bool = True, mode: str = "official", judge_model
         vidore_model, crag_models = J.VIDORE_MODEL, J.CRAG_MODELS
     uses_dev = any(str(p).startswith("dev_") for p in pack_names)
     comparable = mode != "smoke" and not judge_model and not uses_dev
+    sample_name = str(session.get("sample") or "class-v1").split(" ")[0]
+    if sample_name not in ("class-v1", "dev"):
+        comparable = False
+        if mode != "smoke":
+            notes.append(f"Custom sample {sample_name}: not comparable to published results.")
     if uses_dev and mode != "smoke":
         notes.append("Practice packs (dev_*) were used: not comparable to published results.")
 

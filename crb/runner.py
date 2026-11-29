@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+import os
 import platform
 import shutil
 import subprocess
@@ -70,11 +71,17 @@ def _dev_present() -> bool:
     return (d / "samples" / "dev.json").exists() and (d / "packs" / "dev_vidore").is_dir()
 
 
-def build_plan(mode: str) -> Plan:
-    """Choose the questions for a mode. smoke = dev packs if present, else 10 per axis of class-v1."""
+def build_plan(mode: str, sample: str | None = None) -> Plan:
+    """Choose the questions for a mode. smoke = dev packs if present, else 10 per axis of class-v1.
+
+    `sample` (or $CRB_SAMPLE, set by `--sample`) replaces class-v1 with samples/<sample>.json, for
+    tuning and validation sets that must stay apart from the class sample."""
     packs = _packs()
+    custom = sample or os.environ.get("CRB_SAMPLE") or None
     try:
-        if mode == "smoke" and _dev_present():
+        if custom:
+            name = custom
+        elif mode == "smoke" and _dev_present():
             name = "dev"
         else:
             name = "class-v1"
@@ -94,7 +101,7 @@ def build_plan(mode: str) -> Plan:
             retr, ans = retr[:10], ans[:10]
         plan.packs[pack] = {"retrieval": retr, "answer": ans}
     if mode == "smoke" and name != "dev":
-        plan.sample_name = "class-v1 (first 10 per axis)"
+        plan.sample_name = f"{name} (first 10 per axis)"
     return plan
 
 

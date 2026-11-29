@@ -246,3 +246,17 @@ def test_plan_modes(rig, monkeypatch):
     assert off.sample_name == "class-v1" and len(off.packs["crag_task1"]["answer"]) == 40
     monkeypatch.setattr(packs, "load_questions", lambda pack: [{"qid": f"{pack}-{i}"} for i in range(55)])
     assert len(runner.build_plan("full").packs["vidore_v3_hr"]["answer"]) == 55
+
+
+def test_plan_custom_sample(rig, monkeypatch):
+    packs = sys.modules["crb.data.packs"]
+    asked = []
+    own = {"packs": {"vidore_v3_energy": {"retrieval": ["energy-1", "energy-2"], "answer": ["energy-1"]},
+                     "crag_tune": {"answer": [f"crag-{i}" for i in range(20)]}}}
+    monkeypatch.setattr(packs, "load_sample", lambda name: asked.append(name) or own)
+    p = runner.build_plan("official", sample="tune-validation")
+    assert asked[-1] == "tune-validation" and p.sample_name == "tune-validation"
+    assert p.count(1) == 2 and p.count(4) == 20
+    monkeypatch.setenv("CRB_SAMPLE", "tune-train")
+    assert runner.build_plan("smoke").sample_name == "tune-train (first 10 per axis)"
+    assert asked[-1] == "tune-train"

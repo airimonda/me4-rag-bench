@@ -371,7 +371,7 @@ details .scroll { padding: 0 1rem 0.5rem; }
   function packsFor(layer) {
     var have = keys(M[layer.id]);
     var all = have.slice();
-    if (D.mode !== "smoke") PACK_ORDER.forEach(function (p) {
+    if (D.mode !== "smoke" && D.comparable !== false) PACK_ORDER.forEach(function (p) {
       var isCrag = p.indexOf("crag") === 0;
       if ((layer.id === "crag") === isCrag && all.indexOf(p) < 0) all.push(p);
     });

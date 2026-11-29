@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -15,6 +16,9 @@ def _add_mode_flags(p: argparse.ArgumentParser) -> None:
     g.add_argument("--smoke", action="store_true", help="quick test run (not comparable with the papers)")
     g.add_argument("--official", action="store_true", help="the class sample, judged like the papers (default)")
     g.add_argument("--full", action="store_true", help="every question of every dataset")
+    p.add_argument("--sample", metavar="NAME",
+                   help="use samples/NAME.json from the data folder instead of the class sample "
+                        "(for your own tuning/validation sets; such runs are not comparable)")
 
 
 def _mode_of(args) -> str:
@@ -94,6 +98,8 @@ def _cmd_remote(args) -> int:
         run_args += ["--adapter", args.adapter]
     if args.no_judge:
         run_args.append("--no-judge")
+    if getattr(args, "sample", None):
+        run_args += ["--sample", args.sample]
     return remote.remote_run(args.host, run_args, args.dir, Path(args.to).expanduser() if args.to else None,
                              not args.no_open)
 
@@ -200,6 +206,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     config.load_env_files()
+    if getattr(args, "sample", None):
+        os.environ["CRB_SAMPLE"] = args.sample
     try:
         if args.cmd is None:
             return _cmd_wizard()
