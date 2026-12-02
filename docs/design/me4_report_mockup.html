@@ -89,6 +89,11 @@ summary { cursor: pointer; color: var(--fg); font-weight: 600; padding: 4px 0; }
 details ul { margin: 6px 0 0; padding-left: 18px; }
 .allfit { font-size: 13px; color: var(--muted); border-left: 3px solid var(--accent); padding-left: 8px; }
 .src { font-size: 12px; color: var(--faint); }
+.panel { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: 8px; align-items: center; }
+.panel .lab { font-size: 12px; color: var(--muted); text-align: right; }
+.panel .lab b { display: block; color: var(--fg); font-size: 13px; }
+.fig { position: relative; height: 64px; }
+.fig > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .open { border: 1px dashed var(--line); border-radius: 10px; padding: 12px 14px; font-size: 13px; color: var(--muted); }
 </style>
 </head>
@@ -100,47 +105,47 @@ details ul { margin: 6px 0 0; padding-left: 18px; }
 
   <!-- 1 TIME -->
   <section class="sec">
-    <h2>1 · Where the time went</h2>
+    <h2>1 · Latency breakdown</h2>
     <div class="card">
-      <p class="big">A typical answer took about 9 s. The Pi worked <b>0.29 s</b> of it; the rest was waiting for the hosted LLM.</p>
-      <div class="tbar" role="img" aria-label="Typical answer: 0.29 s on the Pi, 8.8 s waiting on the LLM">
-        <div class="pi" style="width:3.2%"></div><div class="wait">waiting on minimax-m3.1-flash · 8.8 s</div>
+      <p class="big">Answer latency p50 ≈ 9.1 s: Pi-local compute <b>0.29 s</b>, LLM wait 8.8 s. 94% of total answer time is network + hosted inference.</p>
+      <div class="tbar" role="img" aria-label="p50 answer: 0.29 s local, 8.8 s LLM wait">
+        <div class="pi" style="width:3.2%"></div><div class="wait">LLM wait (minimax-m3.1-flash) · 8.8 s</div>
       </div>
-      <div class="tlab"><span><b>Pi 0.29 s</b> · retrieval, prompt, parsing</span><span>94% of all answer time was waiting</span></div>
+      <div class="tlab"><span><b>local 0.29 s</b> · BM25, prompt assembly, parsing</span><span>LLM-wait share 94% (Σ over n=205)</span></div>
       <div class="stats">
-        <div class="stat"><span class="k">Pi work per answer</span><span class="v">0.29 <span>s p50</span></span><span class="s">p90 2.2 s</span></div>
-        <div class="stat"><span class="k">Waiting on the LLM</span><span class="v">8.8 <span>s p50</span></span><span class="s">p90 28.2 s</span></div>
-        <div class="stat"><span class="k">First token</span><span class="v">9.2 <span>s p50</span></span><span class="s">p90 28.5 s, what users feel</span></div>
-        <div class="stat"><span class="k">Network to the LLM</span><span class="v">5.6 <span>s p50</span></span><span class="s">to open a connection; slow that day</span></div>
-        <div class="stat"><span class="k">Retrieval</span><span class="v">29 <span>ms p50</span></span><span class="s">p90 39 ms, 527 queries</span></div>
-        <div class="stat"><span class="k">Ingest</span><span class="v">11 <span>min</span></span><span class="s">2,470 pages, incl. chart reading by LLM</span></div>
+        <div class="stat"><span class="k">Local compute</span><span class="v">0.29 <span>s p50</span></span><span class="s">p90 2.2 s</span></div>
+        <div class="stat"><span class="k">LLM wait</span><span class="v">8.8 <span>s p50</span></span><span class="s">p90 28.2 s</span></div>
+        <div class="stat"><span class="k">TTFT</span><span class="v">9.2 <span>s p50</span></span><span class="s">p90 28.5 s · max 67.0 s</span></div>
+        <div class="stat"><span class="k">TCP connect, openrouter.ai:443</span><span class="v">5.6 <span>s p50</span></span><span class="s">p90 6.0 s · network-bound</span></div>
+        <div class="stat"><span class="k">/retrieve</span><span class="v">29 <span>ms p50</span></span><span class="s">p90 39 ms · n=527</span></div>
+        <div class="stat"><span class="k">Ingest</span><span class="v">11 <span>min</span></span><span class="s">2,470 pages / 673 s · incl. chart-vision LLM calls</span></div>
       </div>
-      <p class="src">Pi work = answer time minus the time its LLM calls were open (token proxy, parallel calls counted once).</p>
+      <p class="src">local = t<sub>total</sub> − |∪ proxy call intervals| per (axis, qid); concurrent calls merged. Calls bypassing the proxy count as local.</p>
     </div>
   </section>
 
   <!-- 2 MACHINE + RULE -->
   <section class="sec">
-    <h2>2 · This machine, and which published systems count</h2>
-    <p class="lead">The benchmark reads the machine at the start of the run. No board list: the same rule works on any Pi, any RAM.</p>
+    <h2>2 · Hardware profile and comparability rule</h2>
+    <p class="lead">Read at preflight from /proc/device-tree, /proc/meminfo, os.cpu_count(), cpufreq. No board lookup table; rule is a function of measured RAM.</p>
     <div class="two">
       <div class="card">
-        <h3>Measured at the start of the run</h3>
+        <h3>Preflight</h3>
         <div class="stats">
-          <div class="stat"><span class="k">Board</span><span class="v" style="font-size:16px;white-space:normal">Raspberry Pi 4 Model B</span><span class="s">aarch64 · no GPU</span></div>
-          <div class="stat"><span class="k">CPU</span><span class="v">4 <span>cores · 1.5 GHz</span></span></div>
-          <div class="stat"><span class="k">RAM</span><span class="v">3,796 <span>MB</span></span><span class="s">adapter peak 335 MB</span></div>
-          <div class="stat"><span class="k">Model budget</span><span class="v">949 <span>M params</span></span><span class="s">RAM ÷ 4</span></div>
+          <div class="stat"><span class="k">Board</span><span class="v" style="font-size:16px;white-space:normal">Raspberry Pi 4 Model B</span><span class="s">aarch64 · Linux 6.18 · no accelerator</span></div>
+          <div class="stat"><span class="k">CPU</span><span class="v">4 <span>× Cortex-A72 · 1.5 GHz</span></span></div>
+          <div class="stat"><span class="k">MemTotal</span><span class="v">3,796 <span>MB</span></span><span class="s">adapter RSS max 335 MB</span></div>
+          <div class="stat"><span class="k">Param budget</span><span class="v">949 <span>M</span></span><span class="s">MemTotal / 4 at int8</span></div>
         </div>
         <div class="rule">
-          <p><b>Rule.</b> A published system counts if every part that would run on <i>your</i> machine fits its model budget: <b>¼ of RAM, at 1 byte per parameter</b> (8-bit weights), leaving ¾ for the OS, the index and the adapter.</p>
-          <p>Parts that run on a hosted API (the LLM in most systems) do not use the Pi, so they always count.</p>
+          <p><b>Rule.</b> Published row comparable ⇔ every on-device component satisfies <b>params × 1 B ≤ MemTotal / 4</b> (int8 weights; ¾ headroom for OS, index, adapter).</p>
+          <p>Hosted components (API LLMs) are hardware-independent ⇒ always admissible. If your LLM runs on-device, published LLMs are bounded by the same rule.</p>
         </div>
       </div>
       <div class="card">
-        <h3>Same rule on other machines in the class</h3>
+        <h3>Rule applied across class hardware</h3>
         <div class="scroll"><table>
-          <thead><tr><th>RAM</th><th class="r">Budget</th><th class="r">Retrievers that count</th></tr></thead>
+          <thead><tr><th>RAM</th><th class="r">Param budget</th><th class="r">Table 9 retrievers admitted</th></tr></thead>
           <tbody>
             <tr><td>1 GB</td><td class="r">≈ 225 M</td><td class="r">3 of 21</td></tr>
             <tr><td>2 GB</td><td class="r">≈ 460 M</td><td class="r">6 of 21</td></tr>
@@ -149,58 +154,80 @@ details ul { margin: 6px 0 0; padding-left: 18px; }
             <tr><td>16 GB</td><td class="r">≈ 4.0 B</td><td class="r">18 of 21</td></tr>
           </tbody>
         </table></div>
-        <p class="src">Budgets use the RAM the OS reports (a bit under the label). Retriever sizes are approximate, from model names and model cards.</p>
-        <div class="open"><b>Open question.</b> RAM alone lets a 16 GB Pi 5 count 3B visual retrievers, which would take many hours to ingest 2,470 page images on a CPU. Add a second check: ingest must fit the 60-minute limit, estimated from a 5-second CPU test at preflight?</div>
+        <p class="src">Budget from OS-reported MemTotal (&lt; nominal). Param counts approximate (model name / model card, not the paper).</p>
+        <div class="open"><b>Open.</b> RAM bound only ⇒ 16 GB admits 3B ColPali-class retrievers, whose CPU ingest of 2,470 page images is infeasible. Proposal: add compute bound, est. ingest ≤ 60 min harness timeout, from preflight GEMM microbenchmark (GFLOPS) × 2·params × tokens/page.</div>
       </div>
     </div>
   </section>
 
   <!-- 3 RESULTS -->
   <section class="sec">
-    <h2>3 · Results against systems this machine can run</h2>
-    <p class="lead">Only comparable rows are drawn. A published system counts when every part that would run on your Pi fits the budget; for the whole-system test that includes its retriever. The others are listed under each chart. <b>=</b> marks a published score inside your 95% interval: you cannot be told apart. Scores are never adjusted.</p>
+    <h2>3 · Results vs comparable published systems</h2>
+    <p class="lead">Plotted: comparable rows only (E2E rows include their retriever in the rule). Excluded rows listed per card with reason. <b>=</b>: published score ∈ your 95% bootstrap CI (not separable). No median reference. Scores unadjusted.</p>
     <div class="card">
-      <p class="big" style="font-size:20px">Finding pages: rank 3 of 9 (HR) and 5 of 9 (CS) among retrievers this Pi can run. Reading the right pages: level with Gemini 3 Pro. Whole system: no published pipeline fits a 4 GB Pi. CRAG truthfulness: rank 1 of 9.</p>
-      <div class="legend"><span><i style="background:var(--you)"></i>You</span><span><i style="background:var(--neutral)"></i>Comparable published systems</span><span><i style="background:var(--fg);height:2px"></i>Your 95% interval</span><span><b style="color:var(--accent)">=</b> inside your interval</span></div>
+      <p class="big" style="font-size:19px">nDCG@10 rank 3/9 (HR), 5/9 (CS) in ≤949M class. Gold-page acc. within CI of all 3 Gemini 3 Pro rows. E2E: 0 comparable pipelines (all ≥3B retrievers). CRAG truthfulness rank 1/9; CI lower bound 11.2 &gt; GPT-4 Turbo 7.7.</p>
+      <div class="legend"><span><i style="background:var(--you)"></i>You</span><span><i style="background:var(--neutral)"></i>Comparable published</span><span><i style="background:var(--fg);height:2px"></i>95% CI</span><span><b style="color:var(--accent)">=</b> ∈ CI</span></div>
     </div>
     <div id="cards" class="two"></div>
+  </section>
+  <!-- 4 PI HEALTH -->
+  <section class="sec">
+    <h2>4 · Pi health</h2>
+    <p class="lead">1 Hz sampler, 3,772 samples. Sources: thermal_zone0, vcgencmd get_throttled, /proc/stat, /proc/meminfo, cpufreq, adapter /proc/&lt;pid&gt;/status. Shaded bands = run phases.</p>
+    <div class="card">
+      <div class="stats">
+        <div class="stat"><span class="k">SoC temp max</span><span class="v">53.1 <span>°C</span></span><span class="s">soft limit 80 °C</span></div>
+        <div class="stat"><span class="k">Throttled</span><span class="v">0 <span>s</span></span><span class="s">get_throttled 0x0 · no under-voltage</span></div>
+        <div class="stat"><span class="k">CPU p95 (all cores)</span><span class="v">30.5 <span>%</span></span><span class="s">busiest core p95 82.6%</span></div>
+        <div class="stat"><span class="k">MemAvailable min</span><span class="v">2,791 <span>MB</span></span><span class="s">swap used max 0 MB</span></div>
+        <div class="stat"><span class="k">Adapter RSS max</span><span class="v">335 <span>MB</span></span><span class="s">8.8% of MemTotal</span></div>
+        <div class="stat"><span class="k">ARM clock</span><span class="v">600–1500 <span>MHz</span></span><span class="s">DVFS idle floor 600; no cap</span></div>
+        <div class="stat"><span class="k">Disk free min</span><span class="v">31.1 <span>GB</span></span><span class="s">data dir volume</span></div>
+      </div>
+      <div class="legend" id="phl"></div>
+      <div id="panels"></div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <p class="lead">Unchanged from the current report, below this point: failure diagnosis (retrieval / generation / integration miss), CRAG by question type, cost (token proxy), worst answers, files.</p>
   </section>
 </main>
 <script>
 {
   const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
-  const BIG = "needs more than this machine's 949 M budget";
+  const BIG = "> 949M budget";
   const T = [
-    { layer: "Layer 1 · finds the right pages", pack: "vidore_v3_hr", what: "EU labour-market reports · nDCG@10 · all 318", you: 50.1,
+    { layer: "L1 · retrieval", pack: "vidore_v3_hr", what: "nDCG@10 · n=318 (full)", you: 50.1,
       rows: [["LFM2-350M · 350M",53.2],["Mxbai Edge 32M · 32M",52.7],["BM25S · no model",49.6],["ColModernVBERT · 250M",47.0],["Qwen3-0.6B · 600M",46.2],["GTE-ModernColBERT · 149M",46.2],["ColSmol-256M · 256M",46.0],["BGE-M3 · 568M",45.3]],
       out: [["ColEmbed-3B-v2","3B",65.4],["ColEmbed-3B","3B",64.9],["Jina-v4 (visual)","3.8B",64.6],["ColEmbed-1B","1B",64.5],["ColNomic-7B","7B",62.9],["ColNomic-3B","3B",62.6],["ColQwen2.5","3B",59.2],["Jina-v4 (text)","3.8B",58.8],["Nomic-7B","7B",55.9],["ColQwen2","2B",54.7],["ColPali","3B",53.3],["Qwen3-8B","8B",52.3],["Nomic-3B","3B",51.9]],
-      verdict: "Rank 3 of 9 on this machine", detail: "2 systems higher: LFM2-350M (+3.1), Mxbai Edge 32M (+2.6). Full table, all hardware: rank 16 of 22." },
-    { layer: "Layer 1 · finds the right pages", pack: "vidore_v3_computer_science", what: "computer science textbooks · nDCG@10 · all 215", you: 64.5,
+      verdict: "Rank 3/9 (≤949M class)", detail: "Δ to class best −3.1 (LFM2-350M); Mxbai Edge 32M +2.6. Unrestricted Table 9: 16/22." },
+    { layer: "L1 · retrieval", pack: "vidore_v3_computer_science", what: "nDCG@10 · n=215 (full)", you: 64.5,
       rows: [["LFM2-350M · 350M",70.6],["Qwen3-0.6B · 600M",70.5],["Mxbai Edge 32M · 32M",68.0],["BM25S · no model",64.7],["GTE-ModernColBERT · 149M",63.6],["BGE-M3 · 568M",63.6],["ColModernVBERT · 250M",59.7],["ColSmol-256M · 256M",57.4]],
       out: [["ColEmbed-3B-v2","3B",78.6],["ColNomic-7B","7B",78.2],["ColEmbed-3B","3B",77.8],["ColEmbed-1B","1B",75.5],["ColNomic-3B","3B",75.5],["ColQwen2.5","3B",75.2],["Jina-v4 (visual)","3.8B",74.2],["Qwen3-8B","8B",73.5],["ColQwen2","2B",73.5],["ColPali","3B",72.5],["Nomic-7B","7B",70.9],["Jina-v4 (text)","3.8B",67.3],["Nomic-3B","3B",62.1]],
-      verdict: "Rank 5 of 9 on this machine", detail: "Best on this machine: LFM2-350M, 6.1 higher. Full table: rank 17 of 22." },
-    { layer: "Layer 2 · answers with the right pages", pack: "vidore_v3_hr", what: "% correct · 30 questions", you: 63.3, ci: 15.9, remote: true,
+      verdict: "Rank 5/9 (≤949M class)", detail: "Δ to class best −6.1 (LFM2-350M). Unrestricted Table 9: 17/22." },
+    { layer: "L2 · generation, gold pages", pack: "vidore_v3_hr", what: "accuracy · n=30 · judge GPT-5.2", you: 63.3, ci: 15.9, remote: true,
       rows: [["Gemini 3 Pro · text pages",72.3],["Gemini 3 Pro · page images",71.1],["Gemini 3 Pro · hybrid",70.4]],
-      verdict: "Level with all 3", detail: "All 3 inside your interval (47.4 to 79.2). A full run narrows it to about ±7.7." },
-    { layer: "Layer 2 · answers with the right pages", pack: "vidore_v3_computer_science", what: "% correct · 30 questions", you: 80.0, ci: 13.9, remote: true,
+      verdict: "3/3 within CI", detail: "CI [47.4, 79.2]. Official sample (n=100) ⇒ ≈ ±7.7." },
+    { layer: "L2 · generation, gold pages", pack: "vidore_v3_computer_science", what: "accuracy · n=30 · judge GPT-5.2", you: 80.0, ci: 13.9, remote: true,
       rows: [["Gemini 3 Pro · page images",86.5],["Gemini 3 Pro · hybrid",86.0],["Gemini 3 Pro · text pages",80.9]],
-      verdict: "Level with all 3", detail: "All 3 inside your interval (66.1 to 93.9)." },
-    { layer: "Layer 3 · whole system", pack: "vidore_v3_hr", what: "% correct · 30 questions", you: 63.3, ci: 15.9, none: true,
-      rows: [], why: "retriever over this machine's 949 M budget",
+      verdict: "3/3 within CI", detail: "CI [66.1, 93.9]." },
+    { layer: "L3 · end-to-end", pack: "vidore_v3_hr", what: "accuracy · n=30 · judge GPT-5.2", you: 63.3, ci: 15.9, none: true,
+      rows: [], why: "retriever > 949M budget",
       out: [["GPT-5.2 · ColEmbed, image","3B retriever",66.0],["Gemini 3 Pro · ColEmbed, image","3B retriever",65.4],["Gemini 3 Pro · hybrid + rerank","3B+ retrievers",64.8],["Gemini 3 Flash · ColEmbed, image","3B retriever",63.8],["Gemini 3 Pro · Jina-v4 + rerank, text","3.8B retriever",63.2],["Gemini 3 Pro · ColEmbed, text","3B retriever",62.9],["Qwen3-VL-235B · ColEmbed, image","3B retriever",60.7],["Kimi K2 · ColEmbed, text","3B retriever",55.7]],
-      verdict: "No comparable published pipeline", detail: "All 8 published pipelines search with a 3B+ retriever, which would have to run on this Pi. For reference only: 8 of 8 fall inside your interval." },
-    { layer: "Layer 3 · whole system", pack: "vidore_v3_computer_science", what: "% correct · 30 questions", you: 70.0, ci: 15.5, none: true,
-      rows: [], why: "retriever over this machine's 949 M budget",
+      verdict: "0 comparable rows", detail: "All 8 pipelines use ≥3B retrievers (on-device in your setup ⇒ > budget). Reference only: 8/8 ∈ CI [47.4, 79.2]." },
+    { layer: "L3 · end-to-end", pack: "vidore_v3_computer_science", what: "accuracy · n=30 · judge GPT-5.2", you: 70.0, ci: 15.5, none: true,
+      rows: [], why: "retriever > 949M budget",
       out: [["GPT-5.2 · ColEmbed, image","3B retriever",86.5],["Qwen3-VL-235B · ColEmbed, image","3B retriever",86.0],["Gemini 3 Pro · hybrid + rerank","3B+ retrievers",85.1],["Gemini 3 Pro · ColEmbed, image","3B retriever",83.3],["Gemini 3 Pro · ColEmbed, text","3B retriever",82.3],["Kimi K2 · ColEmbed, text","3B retriever",81.4],["Gemini 3 Pro · Jina-v4 + rerank, text","3.8B retriever",80.9],["Gemini 3 Flash · ColEmbed, image","3B retriever",80.9]],
-      verdict: "No comparable published pipeline", detail: "Same reason. For reference only: 6 of 8 inside your interval, 2 above." },
-    { layer: "Layer 4 · avoids making things up", pack: "crag_task1", what: "truthfulness = accuracy − hallucination · 100 questions", you: 28.0, ci: 16.8, remote: true, lo: -70, hi: 50,
+      verdict: "0 comparable rows", detail: "Same exclusion. Reference only: 6/8 ∈ CI [54.5, 85.5], 2 above." },
+    { layer: "L4 · CRAG Task 1", pack: "crag_task1", what: "truthfulness = acc − halluc. · n=100 · CRAG auto-eval", you: 28.0, ci: 16.8, remote: true, lo: -70, hi: 50,
       rows: [["GPT-4 Turbo",7.7],["Llama 3 70B",4.5],["FLAN-T5-XXL 11B",-9.0],["Mixtral-8x7B",-10.8],["Llama 3 8B",-17.1],["Llama 2 70B",-31.7],["Falcon 40B",-33.6],["Llama 2 7B",-66.7]],
-      verdict: "Rank 1 of 9, above every published LLM", detail: "Your interval starts at 11.2, above GPT-4 Turbo (7.7)." }
+      verdict: "Rank 1/9", detail: "CI [11.2, 44.8]; lower bound > GPT-4 Turbo (7.7). Separable from all 8 rows." }
   ];
   const html = T.map(t => {
     const lo = t.lo ?? 0, hi = t.hi ?? 100, x = v => (v - lo) / (hi - lo) * 100;
     const ci = t.ci || 0;
-    const items = t.rows.map(([n, v]) => ({ n, v, tie: ci && Math.abs(v - t.you) <= ci })).concat([{ n: "You · this run", v: t.you, you: true }])
+    const items = t.rows.map(([n, v]) => ({ n, v, tie: ci && Math.abs(v - t.you) <= ci })).concat([{ n: "you", v: t.you, you: true }])
       .sort((a, b) => b.v - a.v || (a.you ? -1 : 1));
     const bar = r => {
       const a = x(Math.min(0, r.v)), b = x(Math.max(0, r.v));
@@ -211,13 +238,30 @@ details ul { margin: 6px 0 0; padding-left: 18px; }
         `</span><span class="val">${r.v.toFixed(1)}</span></div>`;
     };
     const foot = t.out
-      ? `<details${t.none ? " open" : ""}><summary>${t.out.length} published systems not comparable on this machine</summary><ul>${t.out.map(([n, p, v]) => `<li>${esc(n)} · ${esc(p)}${t.why ? "" : " parameters"} · scored ${v.toFixed(1)} · ${esc(t.why || BIG)}</li>`).join("")}</ul></details>`
-      : `<p class="allfit">All ${t.rows.length} published rows count: their LLMs ran on hosted servers, and yours (minimax-m3.1-flash) did too, so the Pi does not limit this layer.</p>`;
+      ? `<details${t.none ? " open" : ""}><summary>${t.out.length} excluded rows</summary><ul>${t.out.map(([n, p, v]) => `<li>${esc(n)} · ${esc(p)} · ${v.toFixed(1)} · ${esc(t.why || BIG)}</li>`).join("")}</ul></details>`
+      : `<p class="allfit">${t.rows.length}/${t.rows.length} rows admissible: hosted LLM on both sides (yours: minimax-m3.1-flash). Layer not hardware-bound.</p>`;
     return `<div class="card"><span class="layer">${esc(t.layer)}</span><h3>${esc(t.pack)} <span class="pos">${esc(t.what)}</span></h3>` +
       `<p class="verdict"><span class="${t.none ? "" : "up"}">${esc(t.verdict)}</span></p><p class="pos">You: <b>${t.you.toFixed(1)}${ci ? " ± " + ci.toFixed(1) : ""}</b> · ${esc(t.detail)}</p>` +
       `<div class="rows">${items.map(bar).join("")}</div>${foot}</div>`;
   }).join("");
   document.getElementById("cards").innerHTML = html;
+  const HS = [[0,47.5,22.0,3007.4,1466.7],[15,48.9,24.5,2943.5,1500.0],[30,48.8,16.1,2937.7,1500.0],[45,47.5,4.3,2935.7,1400.0],[60,47.3,5.9,2935.2,1286.7],[75,47.4,4.2,2933.9,1193.3],[90,47.0,4.1,2942.3,986.7],[105,46.8,6.1,2959.1,926.7],[120,49.6,27.8,2947.2,1500.0],[135,50.7,25.9,2945.9,1500.0],[150,50.6,27.2,2942.5,1500.0],[165,50.7,24.4,2952.2,1500.0],[180,51.1,27.7,2940.0,1500.0],[195,51.2,26.2,2945.5,1500.0],[210,52.0,27.3,2932.0,1460.0],[225,51.8,26.6,2948.0,1500.0],[240,50.1,6.2,2827.3,1346.7],[255,48.8,4.8,2824.5,1386.7],[270,49.0,5.1,2820.0,1393.3],[285,48.7,5.1,2813.8,1233.3],[300,48.2,5.9,2812.9,1233.3],[315,48.4,4.9,2813.3,1286.7],[330,48.4,5.1,2812.5,1446.7],[345,48.3,4.9,2811.6,1240.0],[360,48.5,6.8,2801.5,1393.3],[375,48.1,4.6,2796.5,1340.0],[390,48.5,5.4,2804.9,1500.0],[405,48.4,5.3,2806.2,1286.7],[420,48.5,5.4,2806.5,1286.7],[435,48.7,5.4,2806.7,1393.3],[450,48.1,5.1,2811.3,1393.3],[465,48.4,6.3,2838.5,1200.0],[480,48.6,5.4,2842.7,1446.7],[495,48.7,5.2,2841.2,1340.0],[510,48.4,5.8,2837.7,1360.0],[525,48.3,6.1,2838.2,1286.7],[540,48.5,5.2,2838.4,1293.3],[555,48.6,5.8,2844.2,1393.3],[570,48.2,5.3,2842.3,1340.0],[585,48.7,5.8,2839.6,1353.3],[600,48.4,5.4,2837.6,1333.3],[615,48.5,5.2,2839.3,1393.3],[630,48.4,4.4,2848.3,1240.0],[645,47.8,3.9,2869.7,1033.3],[660,47.2,4.7,2880.6,753.3],[675,49.3,28.7,2881.3,1500.0],[690,48.7,3.6,2880.3,1180.0],[705,47.7,4.3,2879.8,966.7],[720,47.4,3.8,2880.2,1120.0],[735,47.7,4.1,2878.1,1180.0],[750,47.5,3.2,2879.3,1233.3],[765,47.5,3.4,2879.7,1126.7],[780,47.5,2.9,2880.3,1393.3],[795,47.5,4.1,2878.9,1126.7],[810,47.4,3.2,2880.2,1240.0],[825,47.2,4.4,2880.0,1040.0],[840,47.4,3.1,2880.2,1126.7],[855,47.4,3.9,2879.3,1286.7],[870,47.2,3.5,2879.7,1073.3],[885,47.5,3.6,2879.4,1126.7],[900,47.1,3.9,2879.4,980.0],[915,47.4,4.4,2914.6,1246.7],[930,46.6,3.9,2971.1,720.0],[945,46.9,3.6,2970.5,1233.3],[960,46.8,3.8,2969.2,913.3],[975,47.3,4.0,2969.3,1306.7],[990,46.9,3.4,2969.3,1020.0],[1005,47.2,3.7,2968.8,1226.7],[1020,47.0,3.7,2968.5,926.7],[1035,47.1,4.4,2967.9,1020.0],[1050,47.3,3.1,2967.4,1193.3],[1065,46.9,4.6,2967.9,913.3],[1080,47.0,2.9,2968.0,1020.0],[1095,46.9,4.9,2967.9,973.3],[1110,47.1,3.0,2967.5,1233.3],[1125,47.1,3.4,2967.4,1393.3],[1140,46.9,3.9,2966.9,800.0],[1155,47.3,5.0,2968.1,1080.0],[1170,47.2,3.2,2967.2,1240.0],[1185,47.1,3.8,2968.1,1233.3],[1200,47.5,3.2,2968.9,1233.3],[1215,47.2,4.2,2967.3,1173.3],[1230,47.3,3.1,2967.6,1206.7],[1245,46.9,3.5,2968.0,973.3],[1260,46.8,3.8,2965.1,973.3],[1275,47.0,3.9,2965.6,1233.3],[1290,47.2,4.4,2966.9,1133.3],[1305,47.0,3.1,2968.0,1233.3],[1320,47.0,3.9,2966.0,1066.7],[1335,47.3,3.6,2967.0,1233.3],[1350,47.6,3.6,2965.9,1393.3],[1365,47.4,3.8,2967.3,1180.0],[1380,47.5,3.4,2966.2,1333.3],[1395,48.0,3.4,2964.0,1346.7],[1410,47.4,3.9,2964.1,1180.0],[1425,47.7,3.3,2965.2,1240.0],[1440,47.4,3.9,2964.6,966.7],[1455,47.4,3.7,2965.4,1233.3],[1470,47.4,4.1,2965.0,1233.3],[1485,47.4,3.4,2965.6,1180.0],[1500,47.8,3.6,2965.2,1280.0],[1515,47.5,3.6,2964.2,1233.3],[1530,47.1,3.9,2964.4,1020.0],[1545,47.5,3.1,2965.5,1286.7],[1560,47.3,3.7,2964.3,1233.3],[1575,47.4,3.6,2963.7,1180.0],[1590,47.4,3.4,2964.1,1193.3],[1605,47.1,3.3,2964.5,1180.0],[1620,47.1,3.8,2962.6,1180.0],[1635,47.3,3.2,2962.9,1286.7],[1650,47.5,3.6,2963.1,1233.3],[1665,47.6,3.2,2963.5,1286.7],[1680,47.7,3.6,2962.5,1233.3],[1695,47.4,3.3,2962.6,1253.3],[1710,47.6,3.6,2962.8,1233.3],[1725,47.2,3.0,2963.5,1240.0],[1740,47.4,3.6,2960.3,1233.3],[1755,47.4,3.4,2956.5,1253.3],[1770,47.4,3.8,2957.7,1233.3],[1785,47.2,3.2,2959.7,1073.3],[1800,47.7,3.2,2959.5,1393.3],[1815,47.2,3.5,2959.7,1240.0],[1830,47.3,3.7,2960.2,1233.3],[1845,47.1,3.9,2960.5,1020.0],[1860,47.5,3.6,2959.9,1180.0],[1875,47.7,12.5,2953.3,1020.0],[1890,48.0,9.4,2950.2,1240.0],[1905,47.6,3.0,2950.0,1340.0],[1920,48.2,10.4,2948.1,1340.0],[1935,48.2,13.8,2946.7,1073.3],[1950,48.4,7.7,2925.9,1180.0],[1965,47.6,8.1,2934.6,866.7],[1980,47.8,8.4,2934.7,1240.0],[1995,47.8,3.6,2934.1,1080.0],[2010,47.9,9.1,2933.8,1073.3],[2025,47.8,10.1,2933.2,1033.3],[2040,48.8,13.2,2891.9,1400.0],[2055,48.0,3.4,2894.0,1293.3],[2070,48.2,7.9,2899.9,1240.0],[2085,47.9,2.8,2901.2,1340.0],[2100,48.2,9.5,2902.4,1040.0],[2115,47.7,4.2,2901.8,1186.7],[2130,48.2,7.4,2903.2,1286.7],[2145,47.3,5.0,2901.0,706.7],[2160,48.1,12.4,2902.1,1240.0],[2175,47.6,4.1,2901.8,1080.0],[2190,47.7,6.5,2903.6,1286.7],[2205,47.6,6.1,2900.6,860.0],[2220,47.8,8.3,2902.0,1233.3],[2235,48.1,5.1,2901.5,1186.7],[2250,47.3,3.3,2902.6,966.7],[2265,48.4,13.3,2901.8,1233.3],[2280,48.1,5.5,2902.2,1286.7],[2295,48.4,9.8,2900.6,1286.7],[2310,47.8,7.1,2901.1,1233.3],[2325,49.1,14.5,2890.1,1126.7],[2340,47.4,3.4,2893.6,1180.0],[2355,48.6,13.8,2889.8,1300.0],[2370,48.0,3.7,2889.1,1020.0],[2385,48.5,12.1,2886.9,1233.3],[2400,48.3,5.1,2885.5,1200.0],[2415,47.9,9.0,2885.4,1153.3],[2430,48.5,9.2,2883.2,1186.7],[2445,48.9,12.4,2882.5,1346.7],[2460,48.3,3.1,2883.6,1293.3],[2475,48.8,11.3,2884.2,1286.7],[2490,48.3,6.0,2885.1,1180.0],[2505,48.4,8.3,2885.4,1286.7],[2520,48.5,8.3,2885.3,1180.0],[2535,48.0,9.1,2884.3,966.7],[2550,48.0,8.1,2884.8,966.7],[2565,47.6,4.1,2884.9,986.7],[2580,48.3,8.4,2884.9,1233.3],[2595,48.3,7.0,2884.4,1126.7],[2610,48.1,7.9,2884.7,1340.0],[2625,48.4,11.3,2884.2,1260.0],[2640,48.0,3.2,2884.6,966.7],[2655,47.9,7.7,2884.9,1233.3],[2670,48.1,3.1,2885.9,1180.0],[2685,48.3,10.4,2886.3,1286.7],[2700,48.0,7.3,2887.1,973.3],[2715,48.0,12.9,2886.5,1080.0],[2730,48.9,14.1,2884.7,1233.3],[2745,48.4,3.8,2884.5,1140.0],[2760,47.5,8.1,2884.3,873.3],[2775,47.7,4.1,2885.2,1233.3],[2790,48.3,8.6,2885.2,1133.3],[2805,47.8,2.6,2886.6,1340.0],[2820,47.9,8.2,2885.1,1086.7],[2835,47.9,7.2,2885.8,966.7],[2850,47.8,8.8,2885.4,1180.0],[2865,47.7,3.5,2886.8,1020.0],[2880,48.6,11.6,2885.0,1233.3],[2895,48.4,13.3,2885.6,1180.0],[2910,48.4,10.9,2884.2,1140.0],[2925,47.5,3.6,2885.4,966.7],[2940,48.2,9.7,2885.2,1126.7],[2955,48.6,12.2,2885.6,1233.3],[2970,48.7,11.2,2883.1,1133.3],[2985,48.3,8.7,2884.5,1073.3],[3000,48.0,3.3,2885.2,1233.3],[3015,47.9,8.7,2886.3,1233.3],[3030,48.5,10.6,2885.4,1246.7],[3045,48.3,13.3,2886.9,1073.3],[3060,48.4,6.9,2886.5,1233.3],[3075,48.2,3.3,2887.5,1180.0],[3090,48.6,12.2,2886.5,1306.7],[3105,48.5,7.5,2886.9,1393.3],[3120,48.8,8.7,2887.0,1233.3],[3135,48.0,3.2,2887.8,1233.3],[3150,47.9,11.1,2886.7,920.0],[3165,48.4,10.6,2886.9,1020.0],[3180,47.7,3.7,2886.4,1233.3],[3195,47.8,6.5,2885.8,1180.0],[3210,48.3,12.0,2885.7,1100.0],[3225,48.4,8.6,2886.7,1180.0],[3240,49.1,15.2,2886.2,1240.0],[3255,48.2,2.9,2886.1,1233.3],[3270,48.2,9.7,2885.5,966.7],[3285,48.1,3.4,2886.9,1233.3],[3300,48.2,7.4,2886.8,1240.0],[3315,48.2,7.9,2886.6,1246.7],[3330,47.9,4.5,2885.6,1140.0],[3345,48.0,8.0,2888.0,1180.0],[3360,49.3,20.8,2873.9,1393.3],[3375,49.1,8.1,2832.1,1233.3],[3390,48.8,13.5,2840.6,1340.0],[3405,49.0,7.6,2836.0,1393.3],[3420,48.2,3.9,2838.4,973.3],[3435,48.5,7.4,2836.2,1180.0],[3450,47.9,9.8,2836.7,866.7],[3465,47.9,9.5,2835.9,1126.7],[3480,48.3,4.2,2828.9,1253.3],[3495,48.6,10.6,2832.8,1446.7],[3510,48.7,9.7,2846.6,1286.7],[3525,49.3,14.1,2847.1,1233.3],[3540,48.6,7.6,2847.5,1126.7],[3555,48.3,3.7,2847.0,1260.0],[3570,48.6,10.3,2846.9,1133.3],[3585,48.3,7.8,2846.7,1240.0],[3600,48.6,6.2,2847.4,1240.0],[3615,48.4,3.2,2847.7,1286.7],[3630,47.5,4.1,2848.2,913.3],[3645,47.9,3.6,2846.4,1073.3],[3660,48.1,7.9,2846.5,1073.3],[3675,49.1,19.6,2846.9,1340.0],[3690,49.0,12.4,2847.8,1346.7],[3705,48.6,11.6,2848.6,1073.3],[3720,48.2,6.2,2849.9,973.3],[3735,48.0,7.1,2848.7,933.3],[3750,48.1,8.2,2848.9,1286.7],[3765,48.7,3.9,2848.6,1271.4]];
+  const PH = [["ingest",1,674],["retrieval",674,690],["gold",690,1168],["e2e",1168,1879],["crag",1879,3772]];
+  const PC = ["rgba(15,110,120,.10)","rgba(226,97,27,.10)","rgba(37,125,224,.10)","rgba(0,184,148,.10)","rgba(242,166,0,.12)"];
+  document.getElementById("phl").innerHTML = PH.map((p, i) => `<span><i style="background:${PC[i].replace(/[.0-9]+\)$/, ".5)")}"></i>${p[0]}</span>`).join("");
+  const P = [["SoC temp", "°C", 1, 40, 60], ["CPU, all cores", "%", 2, 0, 100], ["MemAvailable", "MB", 3, 2600, 3400], ["ARM clock", "MHz", 4, 500, 1600]];
+  const box = document.getElementById("panels");
+  box.innerHTML = P.map((p, i) => `<div class="panel"><span class="lab"><b>${p[0]}</b>${p[3]}–${p[4]} ${p[1]}</span><div class="fig"><svg id="pf${i}"></svg></div></div>`).join("");
+  const T1 = 3772;
+  const draw = () => P.forEach((p, i) => {
+    const s = document.getElementById("pf" + i), W = s.clientWidth, Hh = s.clientHeight;
+    if (!W) return;
+    const x = t => t / T1 * W, y = v => Hh - 2 - (Math.min(p[4], Math.max(p[3], v)) - p[3]) / (p[4] - p[3]) * (Hh - 4);
+    const pts = HS.filter(r => r[p[2]] != null).map(r => x(r[0]).toFixed(1) + "," + y(r[p[2]]).toFixed(1)).join(" ");
+    s.innerHTML = PH.map((ph, k) => `<rect x="${x(ph[1])}" y="0" width="${x(ph[2]) - x(ph[1])}" height="${Hh}" fill="${PC[k]}"/>`).join("") +
+      `<polyline points="${pts}" fill="none" stroke="var(--you)" stroke-width="1.4"/>`;
+  });
+  const ro = new ResizeObserver(draw); ro.observe(box);
 }
 </script>
 </body>
