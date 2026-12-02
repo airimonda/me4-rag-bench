@@ -264,6 +264,39 @@ Measured tokens per answer for this system (official run):
 
 Projected for a `--full` run of the same system: ≈ 32 M tokens and ≈ USD 3.5 for the system, plus ≈ USD 4.0 for the judges.
 
+### Spend by answer model
+
+Same system, same measured tokens per answer (official run: 9.75 M in, 0.62 M out; full run: 30.2 M in, 1.9 M out), priced at each model's OpenRouter list price (USD, retrieved 2026-12-02). Judge cost is extra and the same for every model (official USD 1.45, full ≈ USD 4.0).
+
+| Answer model (OpenRouter id) | USD / M in | USD / M out | Official run | Full run |
+|---|---|---|---|---|
+| `minimax/minimax-m3.1-flash` | 0.15 | 0.60 | 1.84 | 5.66 |
+| `deepseek/deepseek-v4-flash` | 0.12 | 0.17 | 1.28 | 3.94 |
+| `qwen/qwen3.8-flash` | 0.15 | 0.47 | 1.75 | 5.41 |
+| `z-ai/glm-5.3-flash` | 0.15 | 0.50 | 1.77 | 5.47 |
+| `google/gemini-3.5-flash-lite` | 0.30 | 2.50 | 4.48 | 13.76 |
+| `openai/gpt-5-mini` | 0.25 | 2.00 | 3.68 | 11.31 |
+| `anthropic/claude-haiku-5.5` | 0.10 | 0.50 | 1.29 | 3.96 |
+| `meta-llama/llama-3.3-70b-instruct` | 0.59 | 0.79 | 6.25 | 19.30 |
+| `openai/gpt-5.4-mini` | 0.75 | 4.50 | 10.11 | 31.11 |
+| `moonshotai/kimi-k2.6` | 0.65 | 3.41 | 8.46 | 26.04 |
+| `google/gemini-3.5-flash` | 1.50 | 9.00 | 20.22 | 62.21 |
+| `x-ai/grok-4.7` | 2.00 | 6.00 | 23.23 | 71.66 |
+| `anthropic/claude-sonnet-5.5` | 2.00 | 10.00 | 25.72 | 79.18 |
+| `openai/gpt-5.2` | 1.75 | 14.00 | 25.76 | 79.17 |
+| `google/gemini-3.1-pro-preview` | 2.00 | 12.00 | 26.96 | 82.95 |
+| `anthropic/claude-opus-5.5` | 4.00 | 20.00 | 51.44 | 158.37 |
+| `openai/gpt-5.5` | 5.00 | 30.00 | 67.40 | 207.37 |
+
+Read these as order-of-magnitude figures:
+
+- **List price vs billed:** the measured run was billed USD 1.13 for , below its USD 1.84 list-price estimate, because of provider prompt caching. Other models may get similar discounts.
+- **Tokenizers differ:** the same prompt can be ±20% tokens on another model.
+- **Reasoning models** also bill hidden reasoning tokens as output; with long reasoning, real cost can be several times the table.
+- **Not included:** ingest-time LLM calls (for example page-image captioning; USD 0.97 in the light run).
+
+Regenerate for your own run and models:  (fetches live prices).
+
 ### Estimating your own spend
 
 1. Run `crb remote ... --smoke` (10 questions per test).
