@@ -46,8 +46,9 @@ def test_html_contains_data_and_is_clean(built):
     assert "<link" not in page and not re.search(r"<script[^>]*\ssrc=", page)
     assert "@import" not in page and "url(http" not in page and "fetch(" not in page and "XMLHttpRequest" not in page
     assert page.count("</script>") == 2 and page.count("<script") == 2
-    for needle in ("Results", "Why: which layer broke", "Speed", "Cost", "Pi health", "Answers to read first", "Files",
-                   "Show as a table", "Above the median of published systems on"):
+    for needle in ("Machine Exercise 4 Benchmark", "Latency breakdown", "Hardware profile and comparability rule",
+                   "Results vs comparable published systems", "Pi health", "Failure diagnosis", "Cost", "Worst answers",
+                   "Files", "Show as a table"):
         assert needle in page
 
 
@@ -94,7 +95,7 @@ def test_missing_pieces_still_render(tmp_path, monkeypatch):
     assert data["metrics"]["health"]["available"] is False
     assert data["metrics"]["cost"]["measured"] is False
     assert data["metrics"]["e2e"][HR]["acc"] is None
-    for s in ("not judged", "no Pi stats", "not measured"):   # strings the page shows for these cases
+    for s in ("not judged", "No Pi stats", "not measured"):   # strings the page shows for these cases
         assert s in page
     md = report_summary.write(run, res).read_text(encoding="utf-8")
     assert "not judged" in md and "Cost: not measured" in md and "no Pi stats" in md
@@ -115,11 +116,10 @@ def test_summary_md(built):
     path = report_summary.write(run, res)
     md = path.read_text(encoding="utf-8")
     assert path == run / "summary.md"
-    assert "Above the median of published systems on" in md and f"{HR}" in md
-    assert re.search(r"\| .*e2e|Layer 3 · whole system · vidore_v3_hr \| % correct \| 60\.0 ", md)
-    assert "Speed: first token" in md and "Pi health: peak" in md and "Cost:" in md
-    n_above = sum(1 for r in res["ranks"].values() if r["side"] == "above")
-    assert f"on {n_above} of {len(res['ranks'])} tests" in md
+    assert md.startswith("# Machine Exercise 4 Benchmark") and f"{HR}" in md and "median" not in md
+    assert re.search(r"L3 end-to-end · vidore_v3_hr \| accuracy \| 60\.0 ", md)
+    assert "## Latency" in md and "TTFT p50" in md and "Pi health: peak" in md and "Cost:" in md
+    assert "| Rank (comparable) | Within CI | All published |" in md
 
 
 # ---------------------------------------------------------------- bigger synthetic run (also used for the sample report)

@@ -72,7 +72,7 @@ def make_fake_modules(data: Path, calls: dict) -> dict:
 
     def build(run_dir, judge=True, mode="official"):
         calls["build"].append((Path(run_dir), judge, mode))
-        res = {"mode": mode, "ranks": {"retrieval.dev_vidore": {"rank": 3, "of": 9, "median": 50.0, "side": "above"}},
+        res = {"mode": mode, "ranks": {"retrieval.dev_vidore": {"rank": 3, "of": 9, "n_comparable": 8, "rank_all": 16, "of_all": 22}},
                "metrics": {"latency": {"first_token": {"p90": 123}}, "cost": {"measured": False}}}
         (Path(run_dir) / "results.json").write_text(json.dumps(res))
         return res
@@ -144,7 +144,7 @@ def test_smoke_run_all_four_axes(rig, capsys):
     assert (d / "report.html").exists() and (d / "summary.md").exists()
     assert (d / "health.csv").read_text().splitlines()[0] == "t,phase"
     out = capsys.readouterr().out
-    assert "rank 3 of 9" in out and "p90: 123 ms" in out and "not measured" in out and "report.html" in out
+    assert "rank 3/9 comparable" in out and "16/22" in out and "p90: 123 ms" in out and "not measured" in out and "report.html" in out
 
 
 def test_interrupt_then_resume_skips_done_work(rig, monkeypatch):

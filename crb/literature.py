@@ -39,32 +39,10 @@ _T9 = [
     ("ColSmol-256M", "visual", 46.0, 57.4),
 ]
 
-# Approximate retriever size in millions of parameters, from the model name or its model card (not
-# from the paper). Used only for the "small machine" size class in metrics.resources. BM25S has none.
-PARAMS_M = {
-    "Jina-v4 (text)": 3800,
-    "Qwen3-8B": 8000,
-    "LFM2-350M": 350,
-    "Mxbai Edge 32M": 32,
-    "BM25S": 0,
-    "Qwen3-0.6B": 600,
-    "GTE-ModernColBERT": 149,
-    "BGE-M3": 568,
-    "ColEmbed-3B-v2": 3000,
-    "ColEmbed-3B": 3000,
-    "ColEmbed-1B": 1000,
-    "Jina-v4 (visual)": 3800,
-    "ColNomic-7B": 7000,
-    "ColNomic-3B": 3000,
-    "ColQwen2.5": 3000,
-    "Nomic-7B": 7000,
-    "ColQwen2": 2000,
-    "ColPali": 3000,
-    "Nomic-3B": 3000,
-    "ColModernVBERT": 250,
-    "ColSmol-256M": 256,
-}
-PARAMS_SOURCE = "Retriever sizes are approximate, from each model's name or model card, not from the paper."
+# Exact retriever sizes live in crb.models (from the Hugging Face checkpoints).
+from . import models as _models  # noqa: E402
+
+PARAMS_SOURCE = _models.SIZE_SOURCE
 
 # LLM behind each published answer row (from the row names; CRAG rows are the LLM itself).
 PUBLISHED_LLMS = {
@@ -82,16 +60,17 @@ _T3_GOLD = [
 
 _INFERRED = "Retriever inferred from the table grouping (ColEmbed), not stated on the row."
 
-# Table 3, end-to-end rows: (name, HR, CS, note)
+# Table 3, end-to-end rows: (name, HR, CS, note, retrievers run by the pipeline)
+_CE, _JT = "ColEmbed-3B-v2", "Jina-v4 (text)"
 _T3_E2E = [
-    ("Gemini 3 Pro · Jina-v4 + rerank, text", 63.2, 80.9, None),
-    ("Gemini 3 Pro · hybrid + rerank", 64.8, 85.1, None),
-    ("Gemini 3 Pro · ColEmbed, text", 62.9, 82.3, None),
-    ("Kimi K2 · ColEmbed, text", 55.7, 81.4, None),
-    ("Gemini 3 Pro · ColEmbed, image", 65.4, 83.3, _INFERRED),
-    ("Gemini 3 Flash · ColEmbed, image", 63.8, 80.9, _INFERRED),
-    ("GPT-5.2 · ColEmbed, image", 66.0, 86.5, _INFERRED),
-    ("Qwen3-VL-235B · ColEmbed, image", 60.7, 86.0, _INFERRED),
+    ("Gemini 3 Pro · Jina-v4 + rerank, text", 63.2, 80.9, None, [_JT]),
+    ("Gemini 3 Pro · hybrid + rerank", 64.8, 85.1, None, [_CE, _JT]),
+    ("Gemini 3 Pro · ColEmbed, text", 62.9, 82.3, None, [_CE]),
+    ("Kimi K2 · ColEmbed, text", 55.7, 81.4, None, [_CE]),
+    ("Gemini 3 Pro · ColEmbed, image", 65.4, 83.3, _INFERRED, [_CE]),
+    ("Gemini 3 Flash · ColEmbed, image", 63.8, 80.9, _INFERRED, [_CE]),
+    ("GPT-5.2 · ColEmbed, image", 66.0, 86.5, _INFERRED, [_CE]),
+    ("Qwen3-VL-235B · ColEmbed, image", 60.7, 86.0, _INFERRED, [_CE]),
 ]
 
 # Table 11, Task 1 truthfulness %
@@ -112,7 +91,8 @@ PUBLISHED: dict = {
         "title": "retrieval nDCG@10, English queries",
         "metric": "nDCG@10",
         "source": f"{VIDORE_PAPER}, Table 9",
-        "rows": [{"name": n, "kind": k, HR: h, CS: c, "params_m": PARAMS_M.get(n)} for n, k, h, c in _T9],
+        "rows": [{"name": n, "kind": k, HR: h, CS: c, "params_m": round(_models.RETRIEVERS[n]["params"] / 1e6, 1),
+                  "weight_mb": round(_models.RETRIEVERS[n]["weight_bytes"] / 1e6, 1)} for n, k, h, c in _T9],
     },
     "gold": {
         "title": "% correct with the gold pages",
@@ -124,8 +104,8 @@ PUBLISHED: dict = {
         "title": "end-to-end % correct",
         "metric": "% correct",
         "source": f"{VIDORE_PAPER}, Table 3",
-        "rows": [dict({"name": n, "kind": "e2e", HR: h, CS: c}, **({"note": note} if note else {}))
-                 for n, h, c, note in _T3_E2E],
+        "rows": [dict({"name": n, "kind": "e2e", HR: h, CS: c, "retrievers": rt}, **({"note": note} if note else {}))
+                 for n, h, c, note, rt in _T3_E2E],
     },
     "crag": {
         "title": "truthfulness (accuracy − hallucination)",
@@ -155,7 +135,8 @@ def rows(layer: str, pack: str) -> list[dict]:
             d = {"name": r["name"], "value": r[pack], "kind": r.get("kind")}
             if r.get("note"):
                 d["note"] = r["note"]
-            if r.get("params_m") is not None:
-                d["params_m"] = r["params_m"]
+            for k in ("params_m", "weight_mb", "retrievers"):
+                if r.get(k) is not None:
+                    d[k] = r[k]
             out.append(d)
     return out

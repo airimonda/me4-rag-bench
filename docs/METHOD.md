@@ -13,7 +13,7 @@ Your system is split into layers so a bad score can be traced to its cause.
 
 Speed, cost and Pi health are measured next to these, on every run. They are never merged into the quality scores.
 
-You are compared with published systems only. The report inserts your number into the published table of each test. It shows your rank (1 = best), and whether you are above or below the median of the published rows (your own row is not in the median).
+You are compared with published systems only, and only with those comparable to your machine (see Resources). The report inserts your number into the comparable rows of each published table and shows your rank (1 = best), which rows fall inside your 95% CI, and your rank in the full table.
 
 ## Data
 
@@ -87,9 +87,9 @@ Accuracy is measured on a sample, so it has an error bar.
 - Finite-population correction: when the sample (`n`) comes from a pack of `N` questions, the half-width is multiplied by `sqrt((N - n) / (N - 1))`. When `n == N` the bar is 0 (exact).
 - Read the bar before the rank. If the published number is inside your bar, you are close to it. A close result needs `--full` to settle.
 
-## Ranks and the median
+## Ranks
 
-For each test, your number is placed into the published table (`crb/literature.py`). Rank 1 is best. The median uses the published rows only. The side is "above", "below" or "at" the median. There are no pass/fail verdicts: the report shows where you stand, nothing more.
+For each test, your number is placed among the comparable published rows (`crb/literature.py`, filtered by `metrics.resources.comparable`). Rank 1 is best, at the one-decimal precision of the paper tables. A published value inside [you − CI, you + CI] is a tie (not separable at 95%); values outside are clearly higher or lower. The rank in the full, unfiltered table is reported next to it. There is no median reference and no pass/fail verdict.
 
 ## Speed
 
@@ -131,15 +131,16 @@ Sampled every second for the whole run (`health.csv`). Sources:
 
 The four flags: under-voltage now, frequency capped now, throttled now, soft temperature limit now. "Seconds throttled" counts seconds where any of the last three was set. "Under-voltage" is true if it was seen at any second. Missing sources leave empty cells, and the report says "not available" (normal on a laptop). The sampler uses well under 1% of one core.
 
-## Resources
+## Resources and comparability
 
-The Results section reads each score next to the machine it ran on (Pi-size rank on retrieval cards, LLM line on answer cards, Pi-vs-LLM time under Speed). It changes no score and no rank.
+Everything about the machine is read on the host during the run; nothing is assumed per board.
 
-- **Machine.** Board model, cores, RAM (from `run.json`), top clock and network round trip (from `health.csv`).
-- **Time split.** For each timed answer, the harness takes the LLM calls the token proxy saw for that question (`proxy.jsonl`, matched on axis and question id) and measures the union of their time spans, so calls in parallel count once. That is "waiting on the remote model". The rest of the answer's total time is "Pi work". Calls that skip the proxy count as Pi work. Remote time depends on the provider and the network, not on the Pi.
-- **Footprint.** Peak adapter memory as a share of RAM, CPU p95, ingest pages per minute per core. Ingest time includes any remote calls the adapter makes while ingesting.
-- **Size class.** Retrievers in ViDoRe Table 9 under 1,000M parameters (8 of 21) are the ones a Pi 4 or 5 CPU can run. Your nDCG@10 is ranked among them when the adapter declares `resources.retriever_params_m` (see the adapter guide). Sizes come from model names and model cards, not from the paper, and are approximate.
-- **Models.** The remote models your system called, next to the LLMs behind the published answer rows. Tests 2 to 4 measure the LLM at least as much as the Pi.
+- **Available memory** = minimum MemAvailable over the run + maximum adapter RSS (health.csv). The adapter's own memory is memory your system could give to any retriever. Swap is not counted. Fallback: MemAvailable at preflight.
+- **Model side** (`crb/models.py`): exact parameter counts and checkpoint weight bytes of the 21 published retrievers, from the Hugging Face checkpoints (safetensors metadata and file sizes; LoRA models = base + adapter).
+- **Rule without a probe:** a retriever fits ⇔ weight bytes ≤ available memory. Necessary condition: if the weights do not fit, the model cannot load; activations are not counted, so this never wrongly excludes.
+- **Rule with `crb probe`** (`$CRB_DATA/probe.json`, copied into the run as `probe.json`, used only if board model and MemTotal match the run): a retriever fits ⇔ its measured peak RSS (VmHWM) ≤ available memory and its estimated full-pack ingest (pack pages ÷ measured pages/min) ≤ the harness ingest limit (60 min). A model that failed to load in the probe (OOM, crash) does not fit.
+- **Comparable rows:** L1 = retrievers that fit. L3 = pipelines whose retriever(s) fit (Table 3 rows use ColEmbed-3B-v2 and/or Jina-v4). L2 and L4 depend on the LLM only; when your answers go through a hosted LLM (seen by the token proxy) every published row is admissible, since those LLMs were hosted too.
+- **Latency split:** for each timed answer, LLM wait = union of the time spans of its proxy calls (matched on axis and question id; concurrent calls counted once); local = total − LLM wait. Calls that bypass the proxy count as local.
 
 ## Deviations from the papers
 

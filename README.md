@@ -1,8 +1,8 @@
-# me4-rag-bench
+# Machine Exercise 4 Benchmark (me4-rag-bench)
 
 `crb` is a benchmark for document question-answering (RAG) systems running on a Raspberry Pi. It evaluates a system through a small HTTP interface, scores it on open datasets that have published results, and produces an offline report that places the run within those published results.
 
-Each run reports four layers of answer quality, latency measured on the device, token cost, and device health (temperature, throttling, power, CPU and memory) sampled once per second. Results are expressed as a rank and as a position relative to the median of the published systems on the same data, metric and judge.
+Each run reports four layers of answer quality, latency measured on the device, token cost, and device health (temperature, throttling, power, CPU and memory) sampled once per second. Results are expressed as a rank among the published systems that are comparable to the host (every on-device component fits the memory, and with `crb probe` the ingest-time budget, measured on that machine), with ties defined by the run's 95% confidence interval. Rows that are not comparable are listed with the reason.
 
 > **Required before use:** your system must be wrapped in an *adapter*, a small HTTP server on the Pi that exposes four endpoints. The benchmark cannot run without it. See [Before you start](#before-you-start-an-adapter-is-required).
 

@@ -26,19 +26,50 @@ def test_time_split_without_proxy_is_unmeasured():
     assert ts["measured"] is False
 
 
-def test_size_class_ranks_small_retrievers_only():
-    sc = R.size_class({"vidore_v3_hr": {"ndcg10": 50.1}}, {"retriever": "BM25", "retriever_params_m": 0})
-    c = sc["packs"]["vidore_v3_hr"]
-    assert all(r["params_m"] < R.SIZE_CLASS_MAX_M for r in c["rows"])
-    assert c["of"] == len(c["rows"]) + 1
-    assert c["rank"] == 1 + sum(r["value"] > 50.1 for r in c["rows"])
-    assert "ColEmbed-3B-v2" not in {r["name"] for r in c["rows"]}
+def _sess(mem_total=3796, probe_host=None):
+    return {"pi": {"model": "Raspberry Pi 4 Model B Rev 1.1", "mem_total_mb": mem_total},
+            "ingest": {"vidore_v3_hr": {"pages": 1110}}}
 
 
-def test_size_class_needs_a_declared_size():
-    assert "did not declare" in R.size_class({"vidore_v3_hr": {"ndcg10": 50}}, {})["reason"]
-    big = R.size_class({"vidore_v3_hr": {"ndcg10": 50}}, {"retriever_params_m": 3000})
-    assert big["packs"] == {} and "above" in big["reason"]
+def test_weights_rule_uses_measured_memory_only():
+    mem = R.available_memory({}, {"mem_avail_min_mb": 2790.9, "adapter_rss_max_mb": 334.7})
+    assert mem["available_mb"] == 3125.6 and mem["source"] == "run"
+    retr = R.admit_retrievers(_sess(), mem, {}, ["vidore_v3_hr"])
+    fit = {n for n, v in retr.items() if v["fits"]}
+    assert fit == {"BM25S", "Mxbai Edge 32M", "GTE-ModernColBERT", "LFM2-350M", "BGE-M3", "Qwen3-0.6B",
+                   "ColSmol-256M", "ColModernVBERT"}
+    assert retr["ColEmbed-1B"]["fits"] is False and "4,834 MB" in retr["ColEmbed-1B"]["reason"]
+    small = R.admit_retrievers(_sess(), {"available_mb": 1000.0}, {}, [])
+    assert not small["LFM2-350M"]["fits"] and small["GTE-ModernColBERT"]["fits"]
+    unknown = R.admit_retrievers(_sess(), {"available_mb": None}, {}, [])
+    assert unknown["LFM2-350M"]["fits"] is None
+
+
+def test_probe_rule_memory_and_ingest_time():
+    probe = {"host": {"model": "Raspberry Pi 4 Model B Rev 1.1", "mem_total_mb": 3796},
+             "models": {"LFM2-350M": {"status": "ok", "vmhwm_mb": 2000, "pages_per_min": 10},     # 111 min ingest
+                        "BGE-M3": {"status": "ok", "vmhwm_mb": 3500, "pages_per_min": 100},       # peak > available
+                        "Mxbai Edge 32M": {"status": "ok", "vmhwm_mb": 600, "pages_per_min": 300},
+                        "Qwen3-0.6B": {"status": "error", "error": "killed (OOM)"}}}
+    retr = R.admit_retrievers(_sess(), {"available_mb": 3126.0}, probe, ["vidore_v3_hr"])
+    assert retr["Mxbai Edge 32M"]["fits"] and retr["Mxbai Edge 32M"]["basis"] == "probe"
+    assert not retr["LFM2-350M"]["fits"] and "ingest" in retr["LFM2-350M"]["reason"]
+    assert not retr["BGE-M3"]["fits"] and "peak RSS" in retr["BGE-M3"]["reason"]
+    assert not retr["Qwen3-0.6B"]["fits"] and "OOM" in retr["Qwen3-0.6B"]["reason"]
+    assert retr["GTE-ModernColBERT"]["basis"] == "weights"          # not probed: falls back
+    other = dict(probe, host={"model": "Raspberry Pi 5 Model B", "mem_total_mb": 8000})
+    assert R.probe_matches(other, _sess())[0] is False
+
+
+def test_comparable_sets():
+    mem = {"available_mb": 3126.0}
+    retr = R.admit_retrievers(_sess(), mem, {}, [])
+    c = R.comparable_sets(retr, True)
+    assert len(c["retrieval"]["include"]) == 8 and len(c["retrieval"]["exclude"]) == 13
+    assert c["e2e"]["include"] == [] and len(c["e2e"]["exclude"]) == 8
+    assert len(c["gold"]["include"]) == 3 and len(c["crag"]["include"]) == 8
+    big = R.comparable_sets(R.admit_retrievers(_sess(), {"available_mb": 20000.0}, {}, []), True)
+    assert len(big["e2e"]["include"]) == 8
 
 
 def test_override_beats_health(tmp_path):

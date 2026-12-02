@@ -136,7 +136,11 @@ def _write_judgments(path: Path, lines: Sequence[Mapping[str, Any]]) -> None:
 
 # ------------------------------------------------------------------ ranks
 
-def compute_ranks(metrics: Mapping[str, Any]) -> dict:
+def compute_ranks(metrics: Mapping[str, Any], comparable: Mapping[str, Any] | None = None) -> dict:
+    """Per test: rank among the comparable published rows (this machine), plus the unrestricted rank.
+
+    `comparable` is metrics.resources.comparable; without it every published row counts.
+    """
     spec = (("retrieval", "ndcg10"), ("gold", "acc"), ("e2e", "acc"), ("crag", "truthfulness"))
     out: dict[str, dict] = {}
     for layer, field in spec:
@@ -145,18 +149,36 @@ def compute_ranks(metrics: Mapping[str, Any]) -> dict:
             pub = literature.rows(layer, pack)
             if v is None or not pub:
                 continue
-            out[f"{layer}.{pack}"] = rank_in(v, [r["value"] for r in pub])
+            ci = m.get("ci95") if isinstance(m.get("ci95"), (int, float)) else None
+            keep = None
+            if comparable and isinstance(comparable.get(layer), Mapping):
+                keep = set(comparable[layer].get("include") or [])
+            comp = [r for r in pub if keep is None or r["name"] in keep]
+            out[f"{layer}.{pack}"] = rank_in(v, comp, ci, all_rows=pub)
     return out
 
 
-def rank_in(value: float, published: Sequence[float]) -> dict:
-    """Rank 1 = best. Compared at the one-decimal precision the paper tables use."""
+def rank_in(value: float, rows: Sequence[Mapping[str, Any]], ci: float | None = None,
+            all_rows: Sequence[Mapping[str, Any]] | None = None) -> dict:
+    """Rank 1 = best, among `rows` ({"name","value"}). One-decimal precision, as in the paper tables.
+
+    A published value inside [value - ci, value + ci] is a tie (not separable at 95%); outside it is
+    clearly higher or lower. No median: the reference is the comparable rows themselves.
+    """
     v = round(value, 1)
-    higher = sum(1 for p in published if p > v)
-    med = stats.median(published)
-    side = "above" if v > round(med, 1) else "below" if v < round(med, 1) else "at"
-    return {"rank": higher + 1, "of": len(published) + 1, "median": round(med, 2), "side": side,
-            "value": round(value, 2)}
+    w = ci or 0.0
+    vals = [(r["name"], r["value"]) for r in rows]
+    higher = sum(1 for _, p in vals if p > v)
+    out = {"value": round(value, 2), "ci95": ci, "rank": higher + 1, "of": len(vals) + 1, "n_comparable": len(vals),
+           "tied": [n for n, p in vals if abs(p - value) <= w] if w else [n for n, p in vals if p == v],
+           "higher": [n for n, p in vals if p > value + w], "lower": [n for n, p in vals if p < value - w]}
+    if vals:
+        bn, bv = max(vals, key=lambda x: x[1])
+        out["best"] = {"name": bn, "value": bv, "delta": round(value - bv, 2)}
+    if all_rows is not None:
+        out["rank_all"] = sum(1 for r in all_rows if r["value"] > v) + 1
+        out["of_all"] = len(all_rows) + 1
+    return out
 
 
 # ------------------------------------------------------------------ build
@@ -395,7 +417,7 @@ def build(run_dir: Path, judge: bool = True, mode: str = "official", judge_model
         # A 10-question practice sample can land anywhere in a published table; a rank from it misleads.
         ranks = {}
     else:
-        ranks = compute_ranks(metrics)
+        ranks = compute_ranks(metrics, (metrics.get("resources") or {}).get("comparable"))
     results = {
         "session": session, "mode": mode, "comparable": comparable, "status": status or None,
         "judge": {"ran": bool(judge), "has_judgments": judged_any, "vidore_model": vidore_model,
