@@ -41,8 +41,10 @@ p { margin: 0; }
 .meta { color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .sec { margin-top: 34px; display: grid; gap: 12px; }
 .sec > .lead { color: var(--muted); max-width: 75ch; }
-.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; display: grid; gap: 10px; }
-.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; display: grid; gap: 10px; align-content: start; }
+.stats { align-items: start; }
+.rule { align-content: start; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
 @media (max-width: 760px) { .two { grid-template-columns: 1fr; } }
 .big { font-size: clamp(20px, 3vw, 26px); font-weight: 700; line-height: 1.25; text-wrap: balance; }
 .big b { color: var(--you); }
@@ -94,6 +96,8 @@ details ul { margin: 6px 0 0; padding-left: 18px; }
 .panel .lab b { display: block; color: var(--fg); font-size: 13px; }
 .fig { position: relative; height: 64px; }
 .fig > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+table.mt td, table.mt th { padding: 4px 8px; }
+tr.no td { color: var(--faint); }
 .open { border: 1px dashed var(--line); border-radius: 10px; padding: 12px 14px; font-size: 13px; color: var(--muted); }
 </style>
 </head>
@@ -127,35 +131,29 @@ details ul { margin: 6px 0 0; padding-left: 18px; }
   <!-- 2 MACHINE + RULE -->
   <section class="sec">
     <h2>2 · Hardware profile and comparability rule</h2>
-    <p class="lead">Read at preflight from /proc/device-tree, /proc/meminfo, os.cpu_count(), cpufreq. No board lookup table; rule is a function of measured RAM.</p>
+    <p class="lead">Machine side read on the host at runtime (/proc/device-tree, /proc/meminfo, cpufreq, adapter /proc/&lt;pid&gt;/status). No board table, no constants: any Pi, any RAM.</p>
     <div class="two">
       <div class="card">
         <h3>Preflight</h3>
         <div class="stats">
           <div class="stat"><span class="k">Board</span><span class="v" style="font-size:16px;white-space:normal">Raspberry Pi 4 Model B</span><span class="s">aarch64 · Linux 6.18 · no accelerator</span></div>
           <div class="stat"><span class="k">CPU</span><span class="v">4 <span>× Cortex-A72 · 1.5 GHz</span></span></div>
-          <div class="stat"><span class="k">MemTotal</span><span class="v">3,796 <span>MB</span></span><span class="s">adapter RSS max 335 MB</span></div>
-          <div class="stat"><span class="k">Param budget</span><span class="v">949 <span>M</span></span><span class="s">MemTotal / 4 at int8</span></div>
+          <div class="stat"><span class="k">MemTotal</span><span class="v">3,796 <span>MB</span></span><span class="s">OS-reported</span></div>
+          <div class="stat"><span class="k">Available to the system</span><span class="v">3,126 <span>MB</span></span><span class="s">MemAvailable min 2,791 + adapter RSS max 335</span></div>
         </div>
         <div class="rule">
-          <p><b>Rule.</b> Published row comparable ⇔ every on-device component satisfies <b>params × 1 B ≤ MemTotal / 4</b> (int8 weights; ¾ headroom for OS, index, adapter).</p>
-          <p>Hosted components (API LLMs) are hardware-independent ⇒ always admissible. If your LLM runs on-device, published LLMs are bounded by the same rule.</p>
+          <p><b>Rule.</b> On-device component comparable ⇔ <b>checkpoint weight bytes ≤ available memory</b>, both read on this Pi during this run. Available = min MemAvailable + max adapter RSS (the memory your own system could hand to a retriever). Swap excluded.</p>
+          <p>Necessary condition only: weights must fit; activations and runtime are not counted, so it never wrongly excludes. <code>crb probe</code> tightens it with measured peak RSS (VmHWM) and pages/min per model on the same Pi. Hosted components (API LLMs) always admissible.</p>
         </div>
       </div>
       <div class="card">
-        <h3>Rule applied across class hardware</h3>
-        <div class="scroll"><table>
-          <thead><tr><th>RAM</th><th class="r">Param budget</th><th class="r">Table 9 retrievers admitted</th></tr></thead>
-          <tbody>
-            <tr><td>1 GB</td><td class="r">≈ 225 M</td><td class="r">3 of 21</td></tr>
-            <tr><td>2 GB</td><td class="r">≈ 460 M</td><td class="r">6 of 21</td></tr>
-            <tr class="here"><td>4 GB · this run</td><td class="r">949 M</td><td class="r">8 of 21</td></tr>
-            <tr><td>8 GB</td><td class="r">≈ 1.9 B</td><td class="r">9 of 21</td></tr>
-            <tr><td>16 GB</td><td class="r">≈ 4.0 B</td><td class="r">18 of 21</td></tr>
-          </tbody>
+        <h3>Table 9 retrievers on this Pi (8/21 fit)</h3>
+        <div class="scroll"><table class="mt">
+          <thead><tr><th>Retriever</th><th class="r">Params</th><th>dtype</th><th class="r">Weights MB</th><th class="r">≤ 3,126</th></tr></thead>
+          <tbody><tr class=""><td>BM25S</td><td class="r">–</td><td>–</td><td class="r">0</td><td class="r">✓</td></tr><tr class=""><td>Mxbai Edge 32M</td><td class="r">32M</td><td>F32</td><td class="r">128</td><td class="r">✓</td></tr><tr class=""><td>GTE-ModernColBERT</td><td class="r">149M</td><td>F32</td><td class="r">596</td><td class="r">✓</td></tr><tr class=""><td>ColSmol-256M</td><td class="r">228M</td><td>BF16</td><td class="r">496</td><td class="r">✓</td></tr><tr class=""><td>ColModernVBERT</td><td class="r">252M</td><td>F32</td><td class="r">1,036</td><td class="r">✓</td></tr><tr class=""><td>LFM2-350M</td><td class="r">353M</td><td>F32</td><td class="r">1,413</td><td class="r">✓</td></tr><tr class=""><td>BGE-M3</td><td class="r">568M</td><td>F32</td><td class="r">2,271</td><td class="r">✓</td></tr><tr class=""><td>Qwen3-0.6B</td><td class="r">596M</td><td>BF16</td><td class="r">1,192</td><td class="r">✓</td></tr><tr class="no"><td>ColEmbed-1B</td><td class="r">2.42B</td><td>BF16</td><td class="r">4,834</td><td class="r">✗</td></tr><tr class="no"><td>ColQwen2</td><td class="r">2.21B</td><td>F32</td><td class="r">8,912</td><td class="r">✗</td></tr><tr class="no"><td>ColPali</td><td class="r">2.92B</td><td>BF16</td><td class="r">5,929</td><td class="r">✗</td></tr><tr class="no"><td>Jina-v4 (text)</td><td class="r">3.75B</td><td>BF16</td><td class="r">7,510</td><td class="r">✗</td></tr><tr class="no"><td>Jina-v4 (visual)</td><td class="r">3.75B</td><td>BF16</td><td class="r">7,510</td><td class="r">✗</td></tr><tr class="no"><td>ColQwen2.5</td><td class="r">3.75B</td><td>BF16</td><td class="r">7,751</td><td class="r">✗</td></tr><tr class="no"><td>ColNomic-3B</td><td class="r">3.75B</td><td>BF16</td><td class="r">7,749</td><td class="r">✗</td></tr><tr class="no"><td>Nomic-3B</td><td class="r">3.75B</td><td>BF16</td><td class="r">7,749</td><td class="r">✗</td></tr><tr class="no"><td>ColEmbed-3B</td><td class="r">4.41B</td><td>BF16</td><td class="r">8,811</td><td class="r">✗</td></tr><tr class="no"><td>ColEmbed-3B-v2</td><td class="r">4.41B</td><td>BF16</td><td class="r">8,811</td><td class="r">✗</td></tr><tr class="no"><td>Qwen3-8B</td><td class="r">7.57B</td><td>BF16</td><td class="r">15,135</td><td class="r">✗</td></tr><tr class="no"><td>ColNomic-7B</td><td class="r">8.29B</td><td>BF16</td><td class="r">16,908</td><td class="r">✗</td></tr><tr class="no"><td>Nomic-7B</td><td class="r">8.29B</td><td>BF16</td><td class="r">16,907</td><td class="r">✗</td></tr></tbody>
         </table></div>
-        <p class="src">Budget from OS-reported MemTotal (&lt; nominal). Param counts approximate (model name / model card, not the paper).</p>
-        <div class="open"><b>Open.</b> RAM bound only ⇒ 16 GB admits 3B ColPali-class retrievers, whose CPU ingest of 2,470 page images is infeasible. Proposal: add compute bound, est. ingest ≤ 60 min harness timeout, from preflight GEMM microbenchmark (GFLOPS) × 2·params × tokens/page.</div>
+        <p class="src">Params and weight bytes: safetensors headers / file sizes on Hugging Face (LoRA models: base + adapter). Exact, not estimated. Another Pi recomputes the last column from its own /proc/meminfo.</p>
+        <div class="open"><b>Open.</b> Memory only. Compute bound would need measured throughput: <code>crb probe</code> encodes 16 real pages per admissible model on this Pi → pages/min → est. full-pack ingest; exclude if &gt; 60 min harness timeout. Enable?</div>
       </div>
     </div>
   </section>
@@ -165,7 +163,7 @@ details ul { margin: 6px 0 0; padding-left: 18px; }
     <h2>3 · Results vs comparable published systems</h2>
     <p class="lead">Plotted: comparable rows only (E2E rows include their retriever in the rule). Excluded rows listed per card with reason. <b>=</b>: published score ∈ your 95% bootstrap CI (not separable). No median reference. Scores unadjusted.</p>
     <div class="card">
-      <p class="big" style="font-size:19px">nDCG@10 rank 3/9 (HR), 5/9 (CS) in ≤949M class. Gold-page acc. within CI of all 3 Gemini 3 Pro rows. E2E: 0 comparable pipelines (all ≥3B retrievers). CRAG truthfulness rank 1/9; CI lower bound 11.2 &gt; GPT-4 Turbo 7.7.</p>
+      <p class="big" style="font-size:19px">nDCG@10 rank 3/9 (HR), 5/9 (CS) among retrievers that fit this Pi. Gold-page acc. within CI of all 3 Gemini 3 Pro rows. E2E: 0 comparable pipelines (all retrievers ≥ 4.8 GB weights). CRAG truthfulness rank 1/9; CI lower bound 11.2 &gt; GPT-4 Turbo 7.7.</p>
       <div class="legend"><span><i style="background:var(--you)"></i>You</span><span><i style="background:var(--neutral)"></i>Comparable published</span><span><i style="background:var(--fg);height:2px"></i>95% CI</span><span><b style="color:var(--accent)">=</b> ∈ CI</span></div>
     </div>
     <div id="cards" class="two"></div>
@@ -196,16 +194,16 @@ details ul { margin: 6px 0 0; padding-left: 18px; }
 <script>
 {
   const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
-  const BIG = "> 949M budget";
+  const BIG = "weights > 3,126 MB available";
   const T = [
     { layer: "L1 · retrieval", pack: "vidore_v3_hr", what: "nDCG@10 · n=318 (full)", you: 50.1,
-      rows: [["LFM2-350M · 350M",53.2],["Mxbai Edge 32M · 32M",52.7],["BM25S · no model",49.6],["ColModernVBERT · 250M",47.0],["Qwen3-0.6B · 600M",46.2],["GTE-ModernColBERT · 149M",46.2],["ColSmol-256M · 256M",46.0],["BGE-M3 · 568M",45.3]],
-      out: [["ColEmbed-3B-v2","3B",65.4],["ColEmbed-3B","3B",64.9],["Jina-v4 (visual)","3.8B",64.6],["ColEmbed-1B","1B",64.5],["ColNomic-7B","7B",62.9],["ColNomic-3B","3B",62.6],["ColQwen2.5","3B",59.2],["Jina-v4 (text)","3.8B",58.8],["Nomic-7B","7B",55.9],["ColQwen2","2B",54.7],["ColPali","3B",53.3],["Qwen3-8B","8B",52.3],["Nomic-3B","3B",51.9]],
-      verdict: "Rank 3/9 (≤949M class)", detail: "Δ to class best −3.1 (LFM2-350M); Mxbai Edge 32M +2.6. Unrestricted Table 9: 16/22." },
+      rows: [["LFM2-350M · 353M",53.2],["Mxbai Edge 32M · 32M",52.7],["BM25S · no model",49.6],["ColModernVBERT · 252M",47.0],["Qwen3-0.6B · 596M",46.2],["GTE-ModernColBERT · 149M",46.2],["ColSmol-256M · 228M",46.0],["BGE-M3 · 568M",45.3]],
+      out: [["ColEmbed-3B-v2","4.41B · 8,811 MB",65.4],["ColEmbed-3B","4.41B · 8,811 MB",64.9],["Jina-v4 (visual)","3.75B · 7,510 MB",64.6],["ColEmbed-1B","2.42B · 4,834 MB",64.5],["ColNomic-7B","8.29B · 16,908 MB",62.9],["ColNomic-3B","3.75B · 7,749 MB",62.6],["ColQwen2.5","3.75B · 7,751 MB",59.2],["Jina-v4 (text)","3.75B · 7,510 MB",58.8],["Nomic-7B","8.29B · 16,907 MB",55.9],["ColQwen2","2.21B · 8,912 MB",54.7],["ColPali","2.92B · 5,929 MB",53.3],["Qwen3-8B","7.57B · 15,135 MB",52.3],["Nomic-3B","3.75B · 7,749 MB",51.9]],
+      verdict: "Rank 3/9 (fits this Pi)", detail: "Δ to best admissible −3.1 (LFM2-350M); Mxbai Edge 32M +2.6. Unrestricted Table 9: 16/22." },
     { layer: "L1 · retrieval", pack: "vidore_v3_computer_science", what: "nDCG@10 · n=215 (full)", you: 64.5,
-      rows: [["LFM2-350M · 350M",70.6],["Qwen3-0.6B · 600M",70.5],["Mxbai Edge 32M · 32M",68.0],["BM25S · no model",64.7],["GTE-ModernColBERT · 149M",63.6],["BGE-M3 · 568M",63.6],["ColModernVBERT · 250M",59.7],["ColSmol-256M · 256M",57.4]],
-      out: [["ColEmbed-3B-v2","3B",78.6],["ColNomic-7B","7B",78.2],["ColEmbed-3B","3B",77.8],["ColEmbed-1B","1B",75.5],["ColNomic-3B","3B",75.5],["ColQwen2.5","3B",75.2],["Jina-v4 (visual)","3.8B",74.2],["Qwen3-8B","8B",73.5],["ColQwen2","2B",73.5],["ColPali","3B",72.5],["Nomic-7B","7B",70.9],["Jina-v4 (text)","3.8B",67.3],["Nomic-3B","3B",62.1]],
-      verdict: "Rank 5/9 (≤949M class)", detail: "Δ to class best −6.1 (LFM2-350M). Unrestricted Table 9: 17/22." },
+      rows: [["LFM2-350M · 353M",70.6],["Qwen3-0.6B · 596M",70.5],["Mxbai Edge 32M · 32M",68.0],["BM25S · no model",64.7],["GTE-ModernColBERT · 149M",63.6],["BGE-M3 · 568M",63.6],["ColModernVBERT · 252M",59.7],["ColSmol-256M · 228M",57.4]],
+      out: [["ColEmbed-3B-v2","4.41B · 8,811 MB",78.6],["ColNomic-7B","8.29B · 16,908 MB",78.2],["ColEmbed-3B","4.41B · 8,811 MB",77.8],["ColEmbed-1B","2.42B · 4,834 MB",75.5],["ColNomic-3B","3.75B · 7,749 MB",75.5],["ColQwen2.5","3.75B · 7,751 MB",75.2],["Jina-v4 (visual)","3.75B · 7,510 MB",74.2],["Qwen3-8B","7.57B · 15,135 MB",73.5],["ColQwen2","2.21B · 8,912 MB",73.5],["ColPali","2.92B · 5,929 MB",72.5],["Nomic-7B","8.29B · 16,907 MB",70.9],["Jina-v4 (text)","3.75B · 7,510 MB",67.3],["Nomic-3B","3.75B · 7,749 MB",62.1]],
+      verdict: "Rank 5/9 (fits this Pi)", detail: "Δ to best admissible −6.1 (LFM2-350M). Unrestricted Table 9: 17/22." },
     { layer: "L2 · generation, gold pages", pack: "vidore_v3_hr", what: "accuracy · n=30 · judge GPT-5.2", you: 63.3, ci: 15.9, remote: true,
       rows: [["Gemini 3 Pro · text pages",72.3],["Gemini 3 Pro · page images",71.1],["Gemini 3 Pro · hybrid",70.4]],
       verdict: "3/3 within CI", detail: "CI [47.4, 79.2]. Official sample (n=100) ⇒ ≈ ±7.7." },
@@ -213,12 +211,12 @@ details ul { margin: 6px 0 0; padding-left: 18px; }
       rows: [["Gemini 3 Pro · page images",86.5],["Gemini 3 Pro · hybrid",86.0],["Gemini 3 Pro · text pages",80.9]],
       verdict: "3/3 within CI", detail: "CI [66.1, 93.9]." },
     { layer: "L3 · end-to-end", pack: "vidore_v3_hr", what: "accuracy · n=30 · judge GPT-5.2", you: 63.3, ci: 15.9, none: true,
-      rows: [], why: "retriever > 949M budget",
-      out: [["GPT-5.2 · ColEmbed, image","3B retriever",66.0],["Gemini 3 Pro · ColEmbed, image","3B retriever",65.4],["Gemini 3 Pro · hybrid + rerank","3B+ retrievers",64.8],["Gemini 3 Flash · ColEmbed, image","3B retriever",63.8],["Gemini 3 Pro · Jina-v4 + rerank, text","3.8B retriever",63.2],["Gemini 3 Pro · ColEmbed, text","3B retriever",62.9],["Qwen3-VL-235B · ColEmbed, image","3B retriever",60.7],["Kimi K2 · ColEmbed, text","3B retriever",55.7]],
-      verdict: "0 comparable rows", detail: "All 8 pipelines use ≥3B retrievers (on-device in your setup ⇒ > budget). Reference only: 8/8 ∈ CI [47.4, 79.2]." },
+      rows: [], why: "retriever weights > 3,126 MB",
+      out: [["GPT-5.2 · ColEmbed, image","ColEmbed-3B (8,811 MB)",66.0],["Gemini 3 Pro · ColEmbed, image","ColEmbed-3B (8,811 MB)",65.4],["Gemini 3 Pro · hybrid + rerank","ColEmbed-3B + Jina-v4",64.8],["Gemini 3 Flash · ColEmbed, image","ColEmbed-3B (8,811 MB)",63.8],["Gemini 3 Pro · Jina-v4 + rerank, text","Jina-v4 (7,510 MB)",63.2],["Gemini 3 Pro · ColEmbed, text","ColEmbed-3B (8,811 MB)",62.9],["Qwen3-VL-235B · ColEmbed, image","ColEmbed-3B (8,811 MB)",60.7],["Kimi K2 · ColEmbed, text","ColEmbed-3B (8,811 MB)",55.7]],
+      verdict: "0 comparable rows", detail: "All 8 pipelines use ColEmbed-3B / Jina-v4 retrievers (7.5–8.8 GB weights > 3,126 MB). Reference only: 8/8 ∈ CI [47.4, 79.2]." },
     { layer: "L3 · end-to-end", pack: "vidore_v3_computer_science", what: "accuracy · n=30 · judge GPT-5.2", you: 70.0, ci: 15.5, none: true,
-      rows: [], why: "retriever > 949M budget",
-      out: [["GPT-5.2 · ColEmbed, image","3B retriever",86.5],["Qwen3-VL-235B · ColEmbed, image","3B retriever",86.0],["Gemini 3 Pro · hybrid + rerank","3B+ retrievers",85.1],["Gemini 3 Pro · ColEmbed, image","3B retriever",83.3],["Gemini 3 Pro · ColEmbed, text","3B retriever",82.3],["Kimi K2 · ColEmbed, text","3B retriever",81.4],["Gemini 3 Pro · Jina-v4 + rerank, text","3.8B retriever",80.9],["Gemini 3 Flash · ColEmbed, image","3B retriever",80.9]],
+      rows: [], why: "retriever weights > 3,126 MB",
+      out: [["GPT-5.2 · ColEmbed, image","ColEmbed-3B (8,811 MB)",86.5],["Qwen3-VL-235B · ColEmbed, image","ColEmbed-3B (8,811 MB)",86.0],["Gemini 3 Pro · hybrid + rerank","ColEmbed-3B + Jina-v4",85.1],["Gemini 3 Pro · ColEmbed, image","ColEmbed-3B (8,811 MB)",83.3],["Gemini 3 Pro · ColEmbed, text","ColEmbed-3B (8,811 MB)",82.3],["Kimi K2 · ColEmbed, text","ColEmbed-3B (8,811 MB)",81.4],["Gemini 3 Pro · Jina-v4 + rerank, text","Jina-v4 (7,510 MB)",80.9],["Gemini 3 Flash · ColEmbed, image","ColEmbed-3B (8,811 MB)",80.9]],
       verdict: "0 comparable rows", detail: "Same exclusion. Reference only: 6/8 ∈ CI [54.5, 85.5], 2 above." },
     { layer: "L4 · CRAG Task 1", pack: "crag_task1", what: "truthfulness = acc − halluc. · n=100 · CRAG auto-eval", you: 28.0, ci: 16.8, remote: true, lo: -70, hi: 50,
       rows: [["GPT-4 Turbo",7.7],["Llama 3 70B",4.5],["FLAN-T5-XXL 11B",-9.0],["Mixtral-8x7B",-10.8],["Llama 3 8B",-17.1],["Llama 2 70B",-31.7],["Falcon 40B",-33.6],["Llama 2 7B",-66.7]],
