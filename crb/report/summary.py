@@ -77,11 +77,39 @@ def render(results: dict) -> str:
                    + (", under-voltage seen" if h.get("under_voltage") else "") + ".")
     else:
         out.append("- Pi health: no Pi stats.")
+    out += _resources(m.get("resources") or {})
     notes = results.get("notes") or []
     if notes:
         out += ["", "Notes:"] + [f"- {n}" for n in notes]
     out.append("")
     return "\n".join(out)
+
+
+def _resources(r: dict) -> list[str]:
+    """Resource context lines. Scores and ranks above are unchanged by these."""
+    if not r:
+        return []
+    out = ["", "Given its resources (scores above unchanged):"]
+    ma = r.get("machine") or {}
+    if ma.get("model"):
+        mem = ma.get("mem_total_mb")
+        out.append(f"- Machine: {ma['model']}, {ma.get('cpus') or '?'} cores"
+                   + (f", {mem / 1024:.1f} GB RAM" if isinstance(mem, (int, float)) else "") + ".")
+    ts = r.get("time_split") or {}
+    if ts.get("measured"):
+        lp, rp = ts.get("local_ms") or {}, ts.get("remote_ms") or {}
+        share = ts.get("remote_share")
+        out.append(f"- Time per answer: Pi work p50 {_sec(lp.get('p50'))} (p90 {_sec(lp.get('p90'))}), "
+                   f"waiting on the remote model p50 {_sec(rp.get('p50'))}"
+                   + (f"; {share * 100:.0f}% of answer time was waiting" if isinstance(share, (int, float)) else "") + ".")
+    sc = r.get("size_class") or {}
+    if sc.get("packs"):
+        bits = [f"{p} rank {v['rank']} of {v['of']}" for p, v in sorted(sc["packs"].items())]
+        out.append(f"- Retrieval among published retrievers under {sc.get('max_params_m')}M parameters "
+                   f"({sc.get('retriever') or 'yours'}, {_f(sc.get('retriever_params_m'), 0)}M): " + ", ".join(bits) + ".")
+    elif sc.get("reason"):
+        out.append(f"- Size class: {sc['reason']}")
+    return out
 
 
 def write(run_dir: Path, results: dict) -> Path:

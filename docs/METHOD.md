@@ -131,6 +131,16 @@ Sampled every second for the whole run (`health.csv`). Sources:
 
 The four flags: under-voltage now, frequency capped now, throttled now, soft temperature limit now. "Seconds throttled" counts seconds where any of the last three was set. "Under-voltage" is true if it was seen at any second. Missing sources leave empty cells, and the report says "not available" (normal on a laptop). The sampler uses well under 1% of one core.
 
+## Resources
+
+Report section 2 reads the scores next to the machine they ran on. It changes no score and no rank.
+
+- **Machine.** Board model, cores, RAM (from `run.json`), top clock and network round trip (from `health.csv`).
+- **Time split.** For each timed answer, the harness takes the LLM calls the token proxy saw for that question (`proxy.jsonl`, matched on axis and question id) and measures the union of their time spans, so calls in parallel count once. That is "waiting on the remote model". The rest of the answer's total time is "Pi work". Calls that skip the proxy count as Pi work. Remote time depends on the provider and the network, not on the Pi.
+- **Footprint.** Peak adapter memory as a share of RAM, CPU p95, ingest pages per minute per core. Ingest time includes any remote calls the adapter makes while ingesting.
+- **Size class.** Retrievers in ViDoRe Table 9 under 1,000M parameters (8 of 21) are the ones a Pi 4 or 5 CPU can run. Your nDCG@10 is ranked among them when the adapter declares `resources.retriever_params_m` (see the adapter guide). Sizes come from model names and model cards, not from the paper, and are approximate.
+- **Models.** The remote models your system called, next to the LLMs behind the published answer rows. Tests 2 to 4 measure the LLM at least as much as the Pi.
+
 ## Deviations from the papers
 
 Be careful when you compare. The numbers are close to the papers' numbers, not identical.

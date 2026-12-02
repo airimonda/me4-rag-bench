@@ -219,7 +219,24 @@ details .scroll { padding: 0 1rem 0.5rem; }
 </section>
 
 <section class="sec">
-  <div class="sec-head"><span class="n">2</span><h2>Why: which layer broke</h2><p>Each ViDoRe question gets one tag: correct, or the first layer that failed. Fix the biggest non-blue part first.</p></div>
+  <div class="sec-head"><span class="n">2</span><h2>Given its resources</h2><p>The same scores, read next to the machine they ran on. Nothing here changes a score or a rank above.</p></div>
+  <div class="stats" id="resstats"></div>
+  <div class="card" id="splitcard">
+    <h3>Where an answer's time went</h3>
+    <p class="muted" id="splitsay"></p>
+    <div class="scroll" id="split"></div>
+    <p class="muted" id="llmsay"></p>
+  </div>
+  <div class="card" id="classcard">
+    <h3>Finding pages, among retrievers that fit a small machine</h3>
+    <p class="muted" id="classsay"></p>
+    <div class="ranks" id="classcharts"></div>
+    <small id="classsrc"></small>
+  </div>
+</section>
+
+<section class="sec">
+  <div class="sec-head"><span class="n">3</span><h2>Why: which layer broke</h2><p>Each ViDoRe question gets one tag: correct, or the first layer that failed. Fix the biggest non-blue part first.</p></div>
   <div class="card" id="diagcard">
     <div class="legend"><span><i style="background:var(--s1)"></i>Correct</span><span><i style="background:var(--s2)"></i>Retrieval miss</span><span><i style="background:var(--s3)"></i>Generation miss</span><span><i style="background:var(--s4)"></i>Integration miss</span></div>
     <div class="scroll" id="diag"></div>
@@ -239,7 +256,7 @@ details .scroll { padding: 0 1rem 0.5rem; }
 </section>
 
 <section class="sec">
-  <div class="sec-head"><span class="n">3</span><h2>Speed</h2><p>Timed by the harness on the Pi, one question at a time, warm-up left out. Lines at 1 s, 3 s and 10 s.</p></div>
+  <div class="sec-head"><span class="n">4</span><h2>Speed</h2><p>Timed by the harness on the Pi, one question at a time, warm-up left out. Lines at 1 s, 3 s and 10 s.</p></div>
   <div class="two">
     <div class="card">
       <h3>p50 and p90</h3>
@@ -256,12 +273,12 @@ details .scroll { padding: 0 1rem 0.5rem; }
 </section>
 
 <section class="sec">
-  <div class="sec-head"><span class="n">4</span><h2>Cost</h2><p>Counted by the harness's token proxy.</p></div>
+  <div class="sec-head"><span class="n">5</span><h2>Cost</h2><p>Counted by the harness's token proxy.</p></div>
   <div class="stats" id="coststats"></div>
 </section>
 
 <section class="sec">
-  <div class="sec-head"><span class="n">5</span><h2>Pi health</h2><p>Sampled every second. Grey columns mark phases; red bands mark seconds the Pi throttled.</p></div>
+  <div class="sec-head"><span class="n">6</span><h2>Pi health</h2><p>Sampled every second. Grey columns mark phases; red bands mark seconds the Pi throttled.</p></div>
   <div class="stats" id="healthstats"></div>
   <div class="card" id="timelinecard">
     <div class="legend" id="phase-legend"></div>
@@ -270,12 +287,12 @@ details .scroll { padding: 0 1rem 0.5rem; }
 </section>
 
 <section class="sec">
-  <div class="sec-head"><span class="n">6</span><h2>Answers to read first</h2><p>Wrong answers from the most common failure type down. All answers are in <code>answers.jsonl</code>.</p></div>
+  <div class="sec-head"><span class="n">7</span><h2>Answers to read first</h2><p>Wrong answers from the most common failure type down. All answers are in <code>answers.jsonl</code>.</p></div>
   <div class="card scroll" id="worst"></div>
 </section>
 
 <section class="sec">
-  <div class="sec-head"><span class="n">7</span><h2>Files</h2><p>Saved in <code>runs/&lt;student&gt;/&lt;date-time&gt;/</code>. Open on a laptop with <code>crb serve</code>.</p></div>
+  <div class="sec-head"><span class="n">8</span><h2>Files</h2><p>Saved in <code>runs/&lt;student&gt;/&lt;date-time&gt;/</code>. Open on a laptop with <code>crb serve</code>.</p></div>
   <div class="files">
     <div><code>report.html</code><span>this page, offline</span></div>
     <div><code>summary.md</code><span>verdict as text, for slides</span></div>
@@ -442,7 +459,7 @@ details .scroll { padding: 0 1rem 0.5rem; }
   function drawRank(container, layerId, items, med, label) {
     var wide = layerId === "crag", isRet = layerId === "retrieval", rowH = 20, right = 44, top = 4, H2 = top + items.length * rowH + 22;
     var longest = 0; items.forEach(function (r) { longest = Math.max(longest, r.name.length); });
-    var W = wide ? 760 : 440, left = Math.min(wide ? 260 : 230, Math.max(150, Math.round(longest * 5.6 + 14)));
+    var W = wide ? 760 : 440, left = Math.min(wide ? 260 : 230, Math.max(150, Math.round(longest * (layerId === "class" ? 6.6 : 5.6) + 14)));
     var svg = svgIn(container, label, W, H2, wide ? 520 : 340);
     var lo = Math.min(0, Math.min.apply(null, items.map(function (r) { return r.v - (r.ci || 0); })));
     var hi = Math.max(layerId === "crag" ? 40 : 100, Math.max.apply(null, items.map(function (r) { return r.v + (r.ci || 0); })));
@@ -561,7 +578,65 @@ details .scroll { padding: 0 1rem 0.5rem; }
     html($("system"), cells.join(""));
   })();
 
-  /* ---------- 2 Why ---------- */
+  /* ---------- 2 Given its resources ---------- */
+  (function resources() {
+    var RS = M.resources || {}, MA = RS.machine || {}, TS = RS.time_split || {}, FP = RS.footprint || {}, SC = RS.size_class || {};
+    var st = [];
+    var gb = isNum(MA.mem_total_mb) ? (MA.mem_total_mb / 1024).toFixed(1) + " GB RAM" : "RAM not read";
+    st.push('<div class="stat"><span class="k">Machine</span><span class="v" style="font-size:1rem">' + esc(MA.model || "not recorded") + '</span><span class="s">' +
+      (isNum(MA.cpus) ? MA.cpus + " cores" : "") + (isNum(MA.arm_mhz_max) ? " · " + f1(MA.arm_mhz_max / 1000, 1) + " GHz" : "") + " · " + esc(gb) + " · no GPU used by the harness</span></div>");
+    var lp = (TS.local_ms || {}), rp = (TS.remote_ms || {});
+    st.push('<div class="stat"><span class="k">Pi work per answer</span><span class="v">' + (TS.measured && isNum(lp.p50) ? secs(lp.p50) + " <span>s p50</span>" : "–") + '</span><span class="s">' + (TS.measured && isNum(lp.p90) ? "p90 " + secs(lp.p90) + " s" : "needs proxy calls tagged with the question") + "</span></div>");
+    st.push('<div class="stat"><span class="k">Waiting on the remote model</span><span class="v">' + (TS.measured && isNum(TS.remote_share) ? Math.round(TS.remote_share * 100) + " <span>% of answer time</span>" : "–") + '</span><span class="s">' + (TS.measured && isNum(rp.p50) ? "p50 " + secs(rp.p50) + " s per answer" : "") + "</span></div>");
+    st.push('<div class="stat"><span class="k">Adapter memory peak</span><span class="v">' + (isNum(FP.adapter_rss_max_mb) ? group(FP.adapter_rss_max_mb) + " <span>MB</span>" : "–") + '</span><span class="s">' + (isNum(FP.adapter_mem_share) ? Math.round(FP.adapter_mem_share * 100) + "% of the machine's RAM" : "not read") + "</span></div>");
+    var ing = FP.ingest || {}, ik = keys(ing);
+    if (ik.length) st.push('<div class="stat"><span class="k">Ingest per core</span><span class="v">' + ik.map(function (k) { return f1(ing[k].pages_per_min_per_core, 0); }).join(" / ") + ' <span>pages/min</span></span><span class="s">' + esc(ik.map(packName).join(" / ")) + ", includes any remote calls made while ingesting</span></div>");
+    st.push('<div class="stat"><span class="k">Network to the model</span><span class="v">' + (isNum(MA.net_rtt_p50_ms) ? f1(MA.net_rtt_p50_ms / 1000, 2) + " <span>s p50</span>" : "–") + '</span><span class="s">time to open a connection, not the Pi\'s speed</span></div>');
+    html($("resstats"), st.join(""));
+
+    /* time split bar */
+    var sp = $("split");
+    if (TS.measured && isNum(lp.p50) && isNum(rp.p50)) {
+      var tot = lp.p50 + rp.p50, W = 900, H2 = 54, svg = svgIn(sp, "Typical answer: Pi work vs waiting on the remote model", W, H2, 300);
+      var x = function (v) { return 10 + v / tot * (W - 20); };
+      el("rect", { x: 10, y: 6, width: Math.max(3, x(lp.p50) - 10), height: 22, rx: 3, fill: "var(--you)" }, svg);
+      el("rect", { x: x(lp.p50) + 1, y: 6, width: Math.max(2, x(tot) - x(lp.p50) - 1), height: 22, rx: 3, fill: "var(--neutral)" }, svg);
+      el("text", { x: 10, y: 46 }, svg, "Pi " + secs(lp.p50) + " s");
+      el("text", { x: W - 10, y: 46, "text-anchor": "end" }, svg, "remote model " + secs(rp.p50) + " s");
+      html($("splitsay"), "Typical answer (medians). Orange is work on the Pi: retrieval, prompt building, parsing. Grey is waiting for the hosted LLM to reply, which depends on the provider and the network, not on the Pi. " +
+        (isNum(TS.remote_share) ? "Over all answers, " + Math.round(TS.remote_share * 100) + "% of the time was waiting." : ""));
+    } else html($("splitsay"), "Not measured: no LLM call through the token proxy was tagged with a question. All answer time is counted as the system's own.");
+
+    /* size class */
+    var cc = $("classcharts"), packs = keys(SC.packs || {});
+    if (!packs.length) {
+      html($("classsay"), esc(SC.reason || "No retrieval score yet.") + (SC.retriever_params_m == null ? " Declare it in /health, or run <code>crb report RUN_DIR --retriever BM25 --retriever-params-m 0</code>." : ""));
+    } else {
+      var says = packs.map(function (p) { var c = SC.packs[p]; return packName(p) + ": rank " + c.rank + " of " + c.of; });
+      html($("classsay"), "Published retrievers under " + group(SC.max_params_m) + "M parameters, the size that runs on a Pi CPU. Yours: " + esc(SC.retriever || "your retriever") + " (" + f1(SC.retriever_params_m, 0) + "M parameters). " + esc(says.join(" · ")) + ".");
+      packs.forEach(function (p) {
+        var c = SC.packs[p], items = c.rows.map(function (r) { return { name: r.name + " · " + (r.params_m ? r.params_m + "M" : "no model"), v: r.value }; });
+        items.push({ name: "You · this run", v: c.value, you: true });
+        items.sort(function (a, b) { return (b.v - a.v) || (a.you ? -1 : 1); });
+        var vals = c.rows.map(function (r) { return r.value; }).sort(function (a, b) { return a - b; }), n = vals.length;
+        var med = n % 2 ? vals[(n - 1) / 2] : (vals[n / 2 - 1] + vals[n / 2]) / 2;
+        var wrap = document.createElement("div"), box = document.createElement("div"); box.className = "scroll";
+        var h = document.createElement("p"); h.className = "rt"; h.innerHTML = "<b>" + esc(packName(p)) + "</b> <span class='plain'>nDCG@10 · rank " + c.rank + " of " + c.of + "</span>";
+        wrap.appendChild(h); wrap.appendChild(box); cc.appendChild(wrap);
+        drawRank(box, "class", items, med, "Small retrievers ranked, with your run");
+      });
+      html($("classsrc"), esc(PUB.retrieval && PUB.retrieval.source || "") + ". Sizes are approximate, from each model's name or model card.");
+    }
+
+    /* models */
+    var mine = (RS.models || []).filter(function (m) { return m.used_for === "answer"; }).map(function (m) { return m.model; });
+    var pl = RS.published_llms || {};
+    if (mine.length || keys(pl).length)
+      html($("llmsay"), "<b>Models behind the answers.</b> Yours: " + (mine.length ? esc(mine.join(", ")) : "none seen by the proxy") +
+        (pl.e2e ? ". Published end-to-end rows: " + esc(pl.e2e) : "") + (pl.crag ? ". Published CRAG rows: " + esc(pl.crag) : "") + ". The answer layers (2-4) measure the model as much as the Pi.");
+  })();
+
+  /* ---------- 3 Why ---------- */
   function stacked(container, label, data, cats, W, left, fmtTip) {
     var rowH = 38, H2 = data.length * rowH + 2, svg = svgIn(container, label, W, H2, 300), span = W - left - 4;
     data.forEach(function (r, i) {

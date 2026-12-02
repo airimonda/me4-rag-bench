@@ -39,6 +39,40 @@ _T9 = [
     ("ColSmol-256M", "visual", 46.0, 57.4),
 ]
 
+# Approximate retriever size in millions of parameters, from the model name or its model card (not
+# from the paper). Used only for the "small machine" size class in metrics.resources. BM25S has none.
+PARAMS_M = {
+    "Jina-v4 (text)": 3800,
+    "Qwen3-8B": 8000,
+    "LFM2-350M": 350,
+    "Mxbai Edge 32M": 32,
+    "BM25S": 0,
+    "Qwen3-0.6B": 600,
+    "GTE-ModernColBERT": 149,
+    "BGE-M3": 568,
+    "ColEmbed-3B-v2": 3000,
+    "ColEmbed-3B": 3000,
+    "ColEmbed-1B": 1000,
+    "Jina-v4 (visual)": 3800,
+    "ColNomic-7B": 7000,
+    "ColNomic-3B": 3000,
+    "ColQwen2.5": 3000,
+    "Nomic-7B": 7000,
+    "ColQwen2": 2000,
+    "ColPali": 3000,
+    "Nomic-3B": 3000,
+    "ColModernVBERT": 250,
+    "ColSmol-256M": 256,
+}
+PARAMS_SOURCE = "Retriever sizes are approximate, from each model's name or model card, not from the paper."
+
+# LLM behind each published answer row (from the row names; CRAG rows are the LLM itself).
+PUBLISHED_LLMS = {
+    "gold": "Gemini 3 Pro",
+    "e2e": "Gemini 3 Pro, Gemini 3 Flash, GPT-5.2, Kimi K2, Qwen3-VL-235B",
+    "crag": "GPT-4 Turbo, Llama 3 70B and 8B, Mixtral-8x7B, FLAN-T5-XXL, Llama 2, Falcon 40B",
+}
+
 # Table 3, gold-page (oracle) rows
 _T3_GOLD = [
     ("Gemini 3 Pro · text pages", 72.3, 80.9),
@@ -78,7 +112,7 @@ PUBLISHED: dict = {
         "title": "retrieval nDCG@10, English queries",
         "metric": "nDCG@10",
         "source": f"{VIDORE_PAPER}, Table 9",
-        "rows": [{"name": n, "kind": k, HR: h, CS: c} for n, k, h, c in _T9],
+        "rows": [{"name": n, "kind": k, HR: h, CS: c, "params_m": PARAMS_M.get(n)} for n, k, h, c in _T9],
     },
     "gold": {
         "title": "% correct with the gold pages",
@@ -121,5 +155,7 @@ def rows(layer: str, pack: str) -> list[dict]:
             d = {"name": r["name"], "value": r[pack], "kind": r.get("kind")}
             if r.get("note"):
                 d["note"] = r["note"]
+            if r.get("params_m") is not None:
+                d["params_m"] = r["params_m"]
             out.append(d)
     return out

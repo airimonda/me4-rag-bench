@@ -15,7 +15,7 @@ from typing import Any, Mapping, Sequence
 
 from .. import literature
 from . import cost as cost_mod
-from . import crag_eval, diagnosis, judge as J, latency, retrieval, stats
+from . import crag_eval, diagnosis, judge as J, latency, resources, retrieval, stats
 
 MODES = ("smoke", "official", "full")
 AXIS_KEY = {1: "retrieval", 2: "gold", 3: "e2e", 4: "crag"}
@@ -369,6 +369,7 @@ def build(run_dir: Path, judge: bool = True, mode: str = "official", judge_model
     metrics["cost"] = cost_mod.summarize(cost_mod.read_jsonl(run_dir / "proxy.jsonl"), n_ans, judge_usd)
     if judge and judge_paid is not None:
         metrics["cost"]["judge_paid_now_usd"] = round(judge_paid, 6)
+    metrics["resources"] = resources.from_run_dir(run_dir, session, metrics)
     if not metrics["cost"]["measured"]:
         notes.append("Cost not measured: no call went through the token proxy.")
     if not metrics["health"].get("available"):
