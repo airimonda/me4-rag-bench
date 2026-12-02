@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ME4 Benchmark Mockup</title>
+<style>
+/* VOICE: lab report, calm and exact; the finding first.
+   IDEA: a spec sheet stapled to a score sheet: the machine decides which rows count.
+   PICTURE: the time bar at the top (Pi work vs waiting on the LLM).
+   COLOUR and TYPE: the existing crb report tokens; orange = you, teal = this machine.
+   LAYOUT: time, machine + rule, then one card per test with comparable rows only. */
+:root {
+  --bg: #f4f6f8; --surface: #ffffff; --fg: #1a2128; --muted: #5f6a75; --faint: #8a949e; --line: #e1e6eb;
+  --accent: #0f6e78; --accent-soft: #e3f1f2; --you: #e2611b; --neutral: #aab3bb; --wait: #c9d0d6;
+  --good-ink: #116b25; --good-soft: #e4f5e7; --warn-ink: #8a5a00; --warn-soft: #fdf2d8; --track: #edf1f4;
+  --f-body: system-ui, "Segoe UI", Roboto, sans-serif; --f-mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111619; --surface: #181e23; --fg: #e7ecf0; --muted: #9ca8b2; --faint: #6f7b86; --line: #2a333b;
+    --accent: #4fc0c9; --accent-soft: #15302f; --you: #f07a3a; --neutral: #5f6a74; --wait: #3a454e;
+    --good-ink: #62d27b; --good-soft: #15321e; --warn-ink: #f3c560; --warn-soft: #382d12; --track: #232b32;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111619; --surface: #181e23; --fg: #e7ecf0; --muted: #9ca8b2; --faint: #6f7b86; --line: #2a333b;
+  --accent: #4fc0c9; --accent-soft: #15302f; --you: #f07a3a; --neutral: #5f6a74; --wait: #3a454e;
+  --good-ink: #62d27b; --good-soft: #15321e; --warn-ink: #f3c560; --warn-soft: #382d12; --track: #232b32;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.55 var(--f-body); overflow-x: clip; }
+main { max-width: 1120px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: clamp(26px, 4vw, 36px); line-height: 1.1; margin: 0.3rem 0; text-wrap: balance; }
+h2 { font-size: 20px; margin: 0; }
+h3 { font-size: 15px; margin: 0; }
+p { margin: 0; }
+.mock { display: inline-block; background: var(--warn-soft); color: var(--warn-ink); font-weight: 600; font-size: 13px; padding: 3px 10px; border-radius: 6px; }
+.meta { color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.sec { margin-top: 34px; display: grid; gap: 12px; }
+.sec > .lead { color: var(--muted); max-width: 75ch; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; display: grid; gap: 10px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 760px) { .two { grid-template-columns: 1fr; } }
+.big { font-size: clamp(20px, 3vw, 26px); font-weight: 700; line-height: 1.25; text-wrap: balance; }
+.big b { color: var(--you); }
+.tbar { display: flex; height: 44px; border-radius: 8px; overflow: hidden; }
+.tbar div { display: flex; align-items: center; padding: 0 12px; font-weight: 650; font-size: 13px; white-space: nowrap; }
+.tbar .pi { background: var(--you); color: #fff; min-width: 6px; padding: 0; }
+.tbar .wait { background: var(--wait); flex: 1; justify-content: flex-end; color: var(--fg); }
+.tlab { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
+.tlab b { color: var(--fg); }
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 16px; }
+.stat { border-top: 1px solid var(--line); padding: 8px 0; display: grid; gap: 1px; }
+.stat .k { font-size: 12px; color: var(--muted); }
+.stat .v { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stat .v span { font-size: 13px; font-weight: 500; color: var(--muted); }
+.stat .s { font-size: 12px; color: var(--faint); }
+.rule { background: var(--accent-soft); border-radius: 10px; padding: 12px 14px; display: grid; gap: 4px; }
+.rule b { color: var(--accent); }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 600; }
+td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; }
+tr.here td { background: var(--accent-soft); font-weight: 650; }
+.scroll { overflow-x: auto; }
+.layer { color: var(--muted); font-size: 12px; font-weight: 600; }
+.verdict { font-weight: 650; }
+.verdict .up { color: var(--good-ink); }
+.pos { font-size: 13px; color: var(--muted); }
+.pos b { color: var(--fg); }
+.rows { display: grid; gap: 3px; }
+.row { display: grid; grid-template-columns: minmax(0, 13rem) minmax(0, 1fr) 3.2rem; gap: 8px; align-items: center; font-size: 12.5px; }
+.row .n { text-align: right; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .t { position: relative; height: 14px; background: var(--track); border-radius: 3px; }
+.row .b { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: var(--neutral); }
+.row .ci { position: absolute; top: 6px; height: 2px; background: var(--fg); }
+.row .z { position: absolute; top: -2px; bottom: -2px; width: 1px; background: var(--faint); }
+.row .val { font-variant-numeric: tabular-nums; color: var(--muted); }
+.row.you .n, .row.you .val { color: var(--fg); font-weight: 700; }
+.row.you .b { background: var(--you); }
+.row.tie .val::after { content: " ="; color: var(--accent); font-weight: 700; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+details { font-size: 13px; color: var(--muted); }
+summary { cursor: pointer; color: var(--fg); font-weight: 600; padding: 4px 0; }
+details ul { margin: 6px 0 0; padding-left: 18px; }
+.allfit { font-size: 13px; color: var(--muted); border-left: 3px solid var(--accent); padding-left: 8px; }
+.src { font-size: 12px; color: var(--faint); }
+.open { border: 1px dashed var(--line); border-radius: 10px; padding: 12px 14px; font-size: 13px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <span class="mock">Mockup · numbers from run 20261201-150148 (light sample)</span>
+  <h1>Machine Exercise 4 Benchmark</h1>
+  <div class="meta"><b>202521746</b><span>watson-rag crb-1+default+bm25+k12+chart</span><span>sample class-light</span><span>1 Dec 2026</span><span>Pi run 1 h 3 min</span></div>
+
+  <!-- 1 TIME -->
+  <section class="sec">
+    <h2>1 · Where the time went</h2>
+    <div class="card">
+      <p class="big">A typical answer took about 9 s. The Pi worked <b>0.29 s</b> of it; the rest was waiting for the hosted LLM.</p>
+      <div class="tbar" role="img" aria-label="Typical answer: 0.29 s on the Pi, 8.8 s waiting on the LLM">
+        <div class="pi" style="width:3.2%"></div><div class="wait">waiting on minimax-m3.1-flash · 8.8 s</div>
+      </div>
+      <div class="tlab"><span><b>Pi 0.29 s</b> · retrieval, prompt, parsing</span><span>94% of all answer time was waiting</span></div>
+      <div class="stats">
+        <div class="stat"><span class="k">Pi work per answer</span><span class="v">0.29 <span>s p50</span></span><span class="s">p90 2.2 s</span></div>
+        <div class="stat"><span class="k">Waiting on the LLM</span><span class="v">8.8 <span>s p50</span></span><span class="s">p90 28.2 s</span></div>
+        <div class="stat"><span class="k">First token</span><span class="v">9.2 <span>s p50</span></span><span class="s">p90 28.5 s, what users feel</span></div>
+        <div class="stat"><span class="k">Network to the LLM</span><span class="v">5.6 <span>s p50</span></span><span class="s">to open a connection; slow that day</span></div>
+        <div class="stat"><span class="k">Retrieval</span><span class="v">29 <span>ms p50</span></span><span class="s">p90 39 ms, 527 queries</span></div>
+        <div class="stat"><span class="k">Ingest</span><span class="v">11 <span>min</span></span><span class="s">2,470 pages, incl. chart reading by LLM</span></div>
+      </div>
+      <p class="src">Pi work = answer time minus the time its LLM calls were open (token proxy, parallel calls counted once).</p>
+    </div>
+  </section>
+
+  <!-- 2 MACHINE + RULE -->
+  <section class="sec">
+    <h2>2 · This machine, and which published systems count</h2>
+    <p class="lead">The benchmark reads the machine at the start of the run. No board list: the same rule works on any Pi, any RAM.</p>
+    <div class="two">
+      <div class="card">
+        <h3>Measured at the start of the run</h3>
+        <div class="stats">
+          <div class="stat"><span class="k">Board</span><span class="v" style="font-size:16px;white-space:normal">Raspberry Pi 4 Model B</span><span class="s">aarch64 · no GPU</span></div>
+          <div class="stat"><span class="k">CPU</span><span class="v">4 <span>cores · 1.5 GHz</span></span></div>
+          <div class="stat"><span class="k">RAM</span><span class="v">3,796 <span>MB</span></span><span class="s">adapter peak 335 MB</span></div>
+          <div class="stat"><span class="k">Model budget</span><span class="v">949 <span>M params</span></span><span class="s">RAM ÷ 4</span></div>
+        </div>
+        <div class="rule">
+          <p><b>Rule.</b> A published system counts if every part that would run on <i>your</i> machine fits its model budget: <b>¼ of RAM, at 1 byte per parameter</b> (8-bit weights), leaving ¾ for the OS, the index and the adapter.</p>
+          <p>Parts that run on a hosted API (the LLM in most systems) do not use the Pi, so they always count.</p>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Same rule on other machines in the class</h3>
+        <div class="scroll"><table>
+          <thead><tr><th>RAM</th><th class="r">Budget</th><th class="r">Retrievers that count</th></tr></thead>
+          <tbody>
+            <tr><td>1 GB</td><td class="r">≈ 225 M</td><td class="r">3 of 21</td></tr>
+            <tr><td>2 GB</td><td class="r">≈ 460 M</td><td class="r">6 of 21</td></tr>
+            <tr class="here"><td>4 GB · this run</td><td class="r">949 M</td><td class="r">8 of 21</td></tr>
+            <tr><td>8 GB</td><td class="r">≈ 1.9 B</td><td class="r">9 of 21</td></tr>
+            <tr><td>16 GB</td><td class="r">≈ 4.0 B</td><td class="r">18 of 21</td></tr>
+          </tbody>
+        </table></div>
+        <p class="src">Budgets use the RAM the OS reports (a bit under the label). Retriever sizes are approximate, from model names and model cards.</p>
+        <div class="open"><b>Open question.</b> RAM alone lets a 16 GB Pi 5 count 3B visual retrievers, which would take many hours to ingest 2,470 page images on a CPU. Add a second check: ingest must fit the 60-minute limit, estimated from a 5-second CPU test at preflight?</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3 RESULTS -->
+  <section class="sec">
+    <h2>3 · Results against systems this machine can run</h2>
+    <p class="lead">Only comparable rows are drawn. A published system counts when every part that would run on your Pi fits the budget; for the whole-system test that includes its retriever. The others are listed under each chart. <b>=</b> marks a published score inside your 95% interval: you cannot be told apart. Scores are never adjusted.</p>
+    <div class="card">
+      <p class="big" style="font-size:20px">Finding pages: rank 3 of 9 (HR) and 5 of 9 (CS) among retrievers this Pi can run. Reading the right pages: level with Gemini 3 Pro. Whole system: no published pipeline fits a 4 GB Pi. CRAG truthfulness: rank 1 of 9.</p>
+      <div class="legend"><span><i style="background:var(--you)"></i>You</span><span><i style="background:var(--neutral)"></i>Comparable published systems</span><span><i style="background:var(--fg);height:2px"></i>Your 95% interval</span><span><b style="color:var(--accent)">=</b> inside your interval</span></div>
+    </div>
+    <div id="cards" class="two"></div>
+  </section>
+</main>
+<script>
+{
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+  const BIG = "needs more than this machine's 949 M budget";
+  const T = [
+    { layer: "Layer 1 · finds the right pages", pack: "vidore_v3_hr", what: "EU labour-market reports · nDCG@10 · all 318", you: 50.1,
+      rows: [["LFM2-350M · 350M",53.2],["Mxbai Edge 32M · 32M",52.7],["BM25S · no model",49.6],["ColModernVBERT · 250M",47.0],["Qwen3-0.6B · 600M",46.2],["GTE-ModernColBERT · 149M",46.2],["ColSmol-256M · 256M",46.0],["BGE-M3 · 568M",45.3]],
+      out: [["ColEmbed-3B-v2","3B",65.4],["ColEmbed-3B","3B",64.9],["Jina-v4 (visual)","3.8B",64.6],["ColEmbed-1B","1B",64.5],["ColNomic-7B","7B",62.9],["ColNomic-3B","3B",62.6],["ColQwen2.5","3B",59.2],["Jina-v4 (text)","3.8B",58.8],["Nomic-7B","7B",55.9],["ColQwen2","2B",54.7],["ColPali","3B",53.3],["Qwen3-8B","8B",52.3],["Nomic-3B","3B",51.9]],
+      verdict: "Rank 3 of 9 on this machine", detail: "2 systems higher: LFM2-350M (+3.1), Mxbai Edge 32M (+2.6). Full table, all hardware: rank 16 of 22." },
+    { layer: "Layer 1 · finds the right pages", pack: "vidore_v3_computer_science", what: "computer science textbooks · nDCG@10 · all 215", you: 64.5,
+      rows: [["LFM2-350M · 350M",70.6],["Qwen3-0.6B · 600M",70.5],["Mxbai Edge 32M · 32M",68.0],["BM25S · no model",64.7],["GTE-ModernColBERT · 149M",63.6],["BGE-M3 · 568M",63.6],["ColModernVBERT · 250M",59.7],["ColSmol-256M · 256M",57.4]],
+      out: [["ColEmbed-3B-v2","3B",78.6],["ColNomic-7B","7B",78.2],["ColEmbed-3B","3B",77.8],["ColEmbed-1B","1B",75.5],["ColNomic-3B","3B",75.5],["ColQwen2.5","3B",75.2],["Jina-v4 (visual)","3.8B",74.2],["Qwen3-8B","8B",73.5],["ColQwen2","2B",73.5],["ColPali","3B",72.5],["Nomic-7B","7B",70.9],["Jina-v4 (text)","3.8B",67.3],["Nomic-3B","3B",62.1]],
+      verdict: "Rank 5 of 9 on this machine", detail: "Best on this machine: LFM2-350M, 6.1 higher. Full table: rank 17 of 22." },
+    { layer: "Layer 2 · answers with the right pages", pack: "vidore_v3_hr", what: "% correct · 30 questions", you: 63.3, ci: 15.9, remote: true,
+      rows: [["Gemini 3 Pro · text pages",72.3],["Gemini 3 Pro · page images",71.1],["Gemini 3 Pro · hybrid",70.4]],
+      verdict: "Level with all 3", detail: "All 3 inside your interval (47.4 to 79.2). A full run narrows it to about ±7.7." },
+    { layer: "Layer 2 · answers with the right pages", pack: "vidore_v3_computer_science", what: "% correct · 30 questions", you: 80.0, ci: 13.9, remote: true,
+      rows: [["Gemini 3 Pro · page images",86.5],["Gemini 3 Pro · hybrid",86.0],["Gemini 3 Pro · text pages",80.9]],
+      verdict: "Level with all 3", detail: "All 3 inside your interval (66.1 to 93.9)." },
+    { layer: "Layer 3 · whole system", pack: "vidore_v3_hr", what: "% correct · 30 questions", you: 63.3, ci: 15.9, none: true,
+      rows: [], why: "retriever over this machine's 949 M budget",
+      out: [["GPT-5.2 · ColEmbed, image","3B retriever",66.0],["Gemini 3 Pro · ColEmbed, image","3B retriever",65.4],["Gemini 3 Pro · hybrid + rerank","3B+ retrievers",64.8],["Gemini 3 Flash · ColEmbed, image","3B retriever",63.8],["Gemini 3 Pro · Jina-v4 + rerank, text","3.8B retriever",63.2],["Gemini 3 Pro · ColEmbed, text","3B retriever",62.9],["Qwen3-VL-235B · ColEmbed, image","3B retriever",60.7],["Kimi K2 · ColEmbed, text","3B retriever",55.7]],
+      verdict: "No comparable published pipeline", detail: "All 8 published pipelines search with a 3B+ retriever, which would have to run on this Pi. For reference only: 8 of 8 fall inside your interval." },
+    { layer: "Layer 3 · whole system", pack: "vidore_v3_computer_science", what: "% correct · 30 questions", you: 70.0, ci: 15.5, none: true,
+      rows: [], why: "retriever over this machine's 949 M budget",
+      out: [["GPT-5.2 · ColEmbed, image","3B retriever",86.5],["Qwen3-VL-235B · ColEmbed, image","3B retriever",86.0],["Gemini 3 Pro · hybrid + rerank","3B+ retrievers",85.1],["Gemini 3 Pro · ColEmbed, image","3B retriever",83.3],["Gemini 3 Pro · ColEmbed, text","3B retriever",82.3],["Kimi K2 · ColEmbed, text","3B retriever",81.4],["Gemini 3 Pro · Jina-v4 + rerank, text","3.8B retriever",80.9],["Gemini 3 Flash · ColEmbed, image","3B retriever",80.9]],
+      verdict: "No comparable published pipeline", detail: "Same reason. For reference only: 6 of 8 inside your interval, 2 above." },
+    { layer: "Layer 4 · avoids making things up", pack: "crag_task1", what: "truthfulness = accuracy − hallucination · 100 questions", you: 28.0, ci: 16.8, remote: true, lo: -70, hi: 50,
+      rows: [["GPT-4 Turbo",7.7],["Llama 3 70B",4.5],["FLAN-T5-XXL 11B",-9.0],["Mixtral-8x7B",-10.8],["Llama 3 8B",-17.1],["Llama 2 70B",-31.7],["Falcon 40B",-33.6],["Llama 2 7B",-66.7]],
+      verdict: "Rank 1 of 9, above every published LLM", detail: "Your interval starts at 11.2, above GPT-4 Turbo (7.7)." }
+  ];
+  const html = T.map(t => {
+    const lo = t.lo ?? 0, hi = t.hi ?? 100, x = v => (v - lo) / (hi - lo) * 100;
+    const ci = t.ci || 0;
+    const items = t.rows.map(([n, v]) => ({ n, v, tie: ci && Math.abs(v - t.you) <= ci })).concat([{ n: "You · this run", v: t.you, you: true }])
+      .sort((a, b) => b.v - a.v || (a.you ? -1 : 1));
+    const bar = r => {
+      const a = x(Math.min(0, r.v)), b = x(Math.max(0, r.v));
+      return `<div class="row${r.you ? " you" : ""}${r.tie ? " tie" : ""}"><span class="n" title="${esc(r.n)}">${esc(r.n)}</span><span class="t">` +
+        (lo < 0 ? `<span class="z" style="left:${x(0)}%"></span>` : "") +
+        `<span class="b" style="left:${a}%;width:${Math.max(0.6, b - a)}%"></span>` +
+        (r.you && ci ? `<span class="ci" style="left:${x(t.you - ci)}%;width:${x(t.you + ci) - x(t.you - ci)}%"></span>` : "") +
+        `</span><span class="val">${r.v.toFixed(1)}</span></div>`;
+    };
+    const foot = t.out
+      ? `<details${t.none ? " open" : ""}><summary>${t.out.length} published systems not comparable on this machine</summary><ul>${t.out.map(([n, p, v]) => `<li>${esc(n)} · ${esc(p)}${t.why ? "" : " parameters"} · scored ${v.toFixed(1)} · ${esc(t.why || BIG)}</li>`).join("")}</ul></details>`
+      : `<p class="allfit">All ${t.rows.length} published rows count: their LLMs ran on hosted servers, and yours (minimax-m3.1-flash) did too, so the Pi does not limit this layer.</p>`;
+    return `<div class="card"><span class="layer">${esc(t.layer)}</span><h3>${esc(t.pack)} <span class="pos">${esc(t.what)}</span></h3>` +
+      `<p class="verdict"><span class="${t.none ? "" : "up"}">${esc(t.verdict)}</span></p><p class="pos">You: <b>${t.you.toFixed(1)}${ci ? " ± " + ci.toFixed(1) : ""}</b> · ${esc(t.detail)}</p>` +
+      `<div class="rows">${items.map(bar).join("")}</div>${foot}</div>`;
+  }).join("");
+  document.getElementById("cards").innerHTML = html;
+}
+</script>
+</body>
+</html>
