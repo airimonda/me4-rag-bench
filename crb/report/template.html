@@ -614,11 +614,11 @@ tr.no td { color: var(--faint); }
     var names = keys(RT), fit = names.filter(function (n) { return RT[n].fits; }).length;
     $("retrtitle").textContent = "Published retrievers on this host (" + fit + "/" + names.length + " fit)";
     names.sort(function (a, b) { return (RT[b].fits ? 1 : 0) - (RT[a].fits ? 1 : 0) || RT[a].weight_mb - RT[b].weight_mb; });
-    var t = '<table class="mt"><thead><tr><th>Retriever</th><th class="r">Params</th><th>dtype</th><th class="r">Weights MB</th>' + (PR.used ? '<th class="r">VmHWM MB</th><th class="r">pages/min</th>' : "") + '<th class="r">Fits</th></tr></thead><tbody>';
+    var t = '<table class="mt"><thead><tr><th>Retriever</th><th class="r">Params</th>' + (PR.used ? "" : "<th>dtype</th>") + '<th class="r">Weights MB</th>' + (PR.used ? '<th class="r" title="peak RSS measured by crb probe">VmHWM MB</th><th class="r">pages/min</th>' : "") + '<th class="r">Fits</th></tr></thead><tbody>';
     names.forEach(function (n) {
       var r = RT[n];
-      t += '<tr class="' + (r.fits ? "" : "no") + '" title="' + esc(r.basis + ": " + r.reason) + '"><td>' + esc(n) + '</td><td class="r">' + fmtP(r.params_m) + "</td><td>" + esc(r.dtype || "–") + '</td><td class="r">' + group(r.weight_mb) + "</td>" +
-        (PR.used ? '<td class="r">' + (isNum(r.vmhwm_mb) ? group(r.vmhwm_mb) : "–") + '</td><td class="r">' + (isNum(r.pages_per_min) ? f1(r.pages_per_min) : "–") + "</td>" : "") +
+      t += '<tr class="' + (r.fits ? "" : "no") + '" title="' + esc(r.basis + ": " + r.reason) + '"><td>' + esc(n) + '</td><td class="r">' + fmtP(r.params_m) + "</td>" + (PR.used ? "" : "<td>" + esc(r.dtype || "–") + "</td>") + '<td class="r">' + group(r.weight_mb) + "</td>" +
+        (PR.used ? '<td class="r">' + (isNum(r.vmhwm_mb) ? group(r.vmhwm_mb) : "–") + '</td><td class="r">' + (isNum(r.pages_per_min) ? (r.pages_per_min < 1 ? r.pages_per_min.toFixed(2) : f1(r.pages_per_min)) : "–") + "</td>" : "") +
         '<td class="r">' + (r.fits ? "✓" : r.fits === false ? "✗" : "?") + "</td></tr>";
     });
     html($("retrtab"), t + "</tbody></table>");
