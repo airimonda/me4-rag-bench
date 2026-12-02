@@ -195,7 +195,9 @@ def _cmd_report(args) -> int:
         return 2
     _save_declared(d, args)
     try:  # refresh the resource section; it needs no judge (older results.json files lack it)
+        from . import literature
         from .score import resources
+        results["published"] = literature.published()  # same values, plus retriever sizes
         results.setdefault("metrics", {})["resources"] = resources.from_run_dir(
             d, results.get("session") or {}, results["metrics"])
         (d / "results.json").write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")

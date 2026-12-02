@@ -133,7 +133,7 @@ The four flags: under-voltage now, frequency capped now, throttled now, soft tem
 
 ## Resources
 
-Report section 2 reads the scores next to the machine they ran on. It changes no score and no rank.
+The Results section reads each score next to the machine it ran on (Pi-size rank on retrieval cards, LLM line on answer cards, Pi-vs-LLM time under Speed). It changes no score and no rank.
 
 - **Machine.** Board model, cores, RAM (from `run.json`), top clock and network round trip (from `health.csv`).
 - **Time split.** For each timed answer, the harness takes the LLM calls the token proxy saw for that question (`proxy.jsonl`, matched on axis and question id) and measures the union of their time spans, so calls in parallel count once. That is "waiting on the remote model". The rest of the answer's total time is "Pi work". Calls that skip the proxy count as Pi work. Remote time depends on the provider and the network, not on the Pi.
