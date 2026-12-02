@@ -8,9 +8,13 @@ VmHWM (the kernel's peak resident set) belongs to that model alone, and so that 
 kill of the child is a measured result, not a crash of the probe. The parent needs only the standard
 library; the ML libraries (pip install 'crb[probe]') are imported in the child only.
 
-What is timed: encoding PAGES real pages of the pack (text mode: <page_id>.md, image mode:
-<page_id>.png) one page per call, after one untimed warm-up page. Text is capped at TEXT_TOKENS
-tokens per page (a typical chunk size), images use each library's default preprocessing.
+What is timed: encoding up to PAGES real pages of the pack (text mode: <page_id>.md, image mode:
+<page_id>.png), one page per call, after one untimed warm-up page. If DEFAULT_BUDGET_MIN minutes pass
+first, timing stops there (at least MIN_TIMED_PAGES pages): a model that needs minutes per page is
+already far too slow, and pages_per_min is still pages done / seconds. Text is capped at TEXT_TOKENS
+tokens per page (a typical chunk size); images use each library's default preprocessing. A bf16
+checkpoint runs as float32 on a CPU without hardware bf16 (see compute_dtype); a model whose private
+memory goes over 90% of what was free at the start is stopped (memory_guard) so the machine stays alive.
 """
 from __future__ import annotations
 
@@ -30,6 +34,8 @@ DEFAULT_PACK = "vidore_v3_hr"
 DEFAULT_PAGES = 16
 DEFAULT_TIMEOUT_MIN = 60.0
 DOWNLOAD_TIMEOUT_MIN = 90.0
+DEFAULT_BUDGET_MIN = 10.0   # stop timing after this long even if fewer than PAGES pages are done (min MIN_TIMED_PAGES)
+MIN_TIMED_PAGES = 2
 TEXT_TOKENS = 512
 RESULT_PREFIX = "CRB_PROBE_RESULT "
 
@@ -72,6 +78,23 @@ def select_pages(page_ids: list[str], n: int) -> list[str]:
 
 def too_big(weight_bytes: int, mem_available_bytes: int) -> bool:
     return weight_bytes > mem_available_bytes
+
+
+def cpu_has_native_bf16(cpuinfo: str) -> bool:
+    """True if /proc/cpuinfo lists hardware bfloat16 (Arm 'bf16', x86 'avx512_bf16' / 'amx_bf16')."""
+    for line in cpuinfo.splitlines():
+        key, _, rest = line.partition(":")
+        if key.strip().lower() in ("features", "flags"):
+            toks = set(rest.split())
+            if toks & {"bf16", "avx512_bf16", "amx_bf16"}:
+                return True
+    return False
+
+
+def compute_dtype(checkpoint_dtype: str, native_bf16: bool) -> str:
+    """'bf16' checkpoints run as bf16 only where the CPU has bf16; elsewhere PyTorch emulates it so slowly
+    (more than 10x slower on a Pi 4) that a real system would cast to float32. We measure what it would do."""
+    return "bf16" if checkpoint_dtype == "BF16" and native_bf16 else "fp32"
 
 
 def _mb(n: float | None) -> float | None:
@@ -166,6 +189,14 @@ def _need(modname: str):
         raise Unsupported(f"{modname} is not installed ({exc}); pip install 'crb[probe]'") from exc
 
 
+def _compute_dtype(m: dict) -> str:
+    try:
+        native = cpu_has_native_bf16(Path("/proc/cpuinfo").read_text())
+    except OSError:
+        native = False
+    return compute_dtype(m["dtype"], native or os.environ.get("CRB_PROBE_DTYPE") == "checkpoint")
+
+
 def _build_encoder(name: str):
     """-> (load_seconds, encode(path) callable). Imports and loads on CPU at the checkpoint dtype."""
     m = models.RETRIEVERS[name]
@@ -179,11 +210,8 @@ def _build_encoder(name: str):
     elif loader == "sentence-transformers":
         st = _need("sentence_transformers")
         torch = _need("torch")
-        kw = {"torch_dtype": "auto"} if m["dtype"] != "F32" else {}
-        try:
-            model = st.SentenceTransformer(hf_id, device="cpu", model_kwargs=kw)
-        except TypeError:  # older sentence-transformers
-            model = st.SentenceTransformer(hf_id, device="cpu")
+        dt = torch.bfloat16 if _compute_dtype(m) == "bf16" else torch.float32
+        model = st.SentenceTransformer(hf_id, device="cpu", model_kwargs={"torch_dtype": dt})
         model.max_seq_length = TEXT_TOKENS
         enc = lambda p: model.encode([p.read_text(encoding="utf-8", errors="replace")],  # noqa: E731
                                      batch_size=1, show_progress_bar=False)
@@ -198,7 +226,7 @@ def _build_encoder(name: str):
         if cls is None or proc_cls is None:
             missing = cls_name if cls is None else cls_name + "Processor"
             raise Unsupported(f"colpali_engine.models has no {missing} in the installed version")
-        dtype = torch.float32 if m["dtype"] == "F32" else torch.bfloat16
+        dtype = torch.bfloat16 if _compute_dtype(m) == "bf16" else torch.float32
         model = cls.from_pretrained(hf_id, torch_dtype=dtype, device_map="cpu").eval()
         proc = proc_cls.from_pretrained(hf_id)
 
@@ -217,9 +245,13 @@ def _build_encoder(name: str):
     return time.perf_counter() - t0, enc
 
 
-def _child(name: str, stage: str, pack: str, pages: int) -> dict:
+def _child(name: str, stage: str, pack: str, pages: int, budget_s: float = DEFAULT_BUDGET_MIN * 60) -> dict:
     m = models.RETRIEVERS[name]
     res = blank_entry(name)
+    try:  # if the kernel must kill something, let it be this process, not the user's other services
+        Path("/proc/self/oom_score_adj").write_text("1000")
+    except OSError:
+        pass
     try:
         if stage == "download":
             _download(m["hf_id"], m.get("base_id"))
@@ -230,11 +262,14 @@ def _child(name: str, stage: str, pack: str, pages: int) -> dict:
         res["load_s"] = round(load_s, 2)
         res["rss_after_load_mb"] = _mb(_self_status("VmRSS"))
         enc(files[0])  # untimed warm-up (lazy init, caches)
-        t0 = time.perf_counter()
+        t0, done = time.perf_counter(), 0
         for f in files:
             enc(f)
+            done += 1
+            if time.perf_counter() - t0 > budget_s and done >= MIN_TIMED_PAGES:
+                break
         secs = time.perf_counter() - t0
-        res["pages_per_min"] = round(len(files) / secs * 60, 3)
+        res["pages_per_min"] = round(done / secs * 60, 3)
         res["vmhwm_mb"] = _mb(_self_status("VmHWM"))
         res["status"] = "ok"
     except Unsupported as exc:
@@ -247,40 +282,97 @@ def _child(name: str, stage: str, pack: str, pages: int) -> dict:
 
 # --- parent --------------------------------------------------------------------------------
 
-def _run_child(name: str, stage: str, pack: str, pages: int, timeout_s: float) -> dict:
-    cmd = [sys.executable, "-m", "crb.probe", "--one", name, "--stage", stage, "--pack", pack, "--pages", str(pages)]
+MEM_GUARD_FRACTION = 0.9   # stop a model that uses more than this share of the memory free at the start
+MEM_FLOOR_MB = 100         # ... or when the whole machine is down to this much available memory
+_POLL_S = 0.5
+
+
+def memory_guard(rss_swap_bytes: int, host_available_bytes: int, limit_bytes: int | None) -> str | None:
+    """Why the child must be stopped now (to keep the machine alive), or None. Pure."""
+    if limit_bytes and rss_swap_bytes > limit_bytes:
+        return (f"stopped by the probe: it used {rss_swap_bytes // _MB} MB of private memory plus swap, more than "
+                f"{int(MEM_GUARD_FRACTION * 100)}% of the {int(limit_bytes / MEM_GUARD_FRACTION) // _MB} MB free when the probe started; "
+                "it does not fit this machine")
+    if host_available_bytes < MEM_FLOOR_MB * _MB:
+        return f"stopped by the probe: only {host_available_bytes // _MB} MB of memory left on the machine"
+    return None
+
+
+def _proc_mem(pid: int) -> tuple[int, int]:
+    """(RssAnon + VmSwap, VmHWM) in bytes for a pid; zeros if it is gone. Only anonymous memory counts for
+    the guard: memory-mapped weight files are in VmRSS but the kernel can drop them again at any time."""
+    try:
+        txt = Path(f"/proc/{pid}/status").read_text()
+    except OSError:
+        return 0, 0
+    g = lambda f: parse_status_kb(txt, f) or 0  # noqa: E731
+    return g("RssAnon") + g("VmSwap"), g("VmHWM")
+
+
+def _host_available() -> int:
+    try:
+        return parse_meminfo(Path("/proc/meminfo").read_text()).get("MemAvailable", 1 << 60)
+    except OSError:
+        return 1 << 60
+
+
+def _run_child(name: str, stage: str, pack: str, pages: int, timeout_s: float,
+               mem_limit: int | None = None, budget_min: float = DEFAULT_BUDGET_MIN) -> dict:
+    import tempfile
+    cmd = [sys.executable, "-m", "crb.probe", "--one", name, "--stage", stage, "--pack", pack, "--pages", str(pages),
+           "--budget-min", str(budget_min)]
     env = dict(os.environ, TOKENIZERS_PARALLELISM="false", PYTHONUNBUFFERED="1")
     res = blank_entry(name)
-    try:
-        cp = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s, env=env)
-    except subprocess.TimeoutExpired:
-        res["error"] = f"timed out after {timeout_s / 60:.0f} min ({stage})"
-        return res
-    for line in reversed(cp.stdout.splitlines()):
+    with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
+        proc = subprocess.Popen(cmd, stdout=out, stderr=err, text=True, env=env)
+        t0, hwm, why = time.monotonic(), 0, None
+        while proc.poll() is None:
+            if time.monotonic() - t0 > timeout_s:
+                why = f"timed out after {timeout_s / 60:.0f} min ({stage})"
+            elif stage == "run":
+                cur, h = _proc_mem(proc.pid)
+                hwm = max(hwm, h)
+                why = memory_guard(cur, _host_available(), mem_limit)
+            if why:
+                proc.kill()
+                proc.wait()
+                break
+            time.sleep(_POLL_S)
+        if why:
+            res["error"] = why
+            res["vmhwm_mb"] = _mb(hwm) if hwm else None
+            return res
+        out.seek(0)
+        err.seek(0)
+        stdout, stderr = out.read(), err.read()
+    for line in reversed(stdout.splitlines()):
         if line.startswith(RESULT_PREFIX):
             try:
                 return json.loads(line[len(RESULT_PREFIX):])
             except ValueError:
                 break
-    tail = " ".join(cp.stderr.strip().splitlines()[-3:])[-300:]
-    if cp.returncode < 0:
-        sig = {9: "SIGKILL (out of memory?)", 11: "SIGSEGV", 6: "SIGABRT", 7: "SIGBUS"}.get(-cp.returncode, f"signal {-cp.returncode}")
+    tail = " ".join(stderr.strip().splitlines()[-3:])[-300:]
+    rc = proc.returncode
+    if rc < 0:
+        sig = {9: "SIGKILL (out of memory?)", 11: "SIGSEGV", 6: "SIGABRT", 7: "SIGBUS"}.get(-rc, f"signal {-rc}")
         res["error"] = f"killed by {sig} during {stage}. {tail}".strip()
     else:
-        res["error"] = f"exit {cp.returncode} without a result during {stage}. {tail}".strip()
+        res["error"] = f"exit {rc} without a result during {stage}. {tail}".strip()
     return res
 
 
-def probe_one(name: str, pack: str, pages: int, timeout_min: float) -> dict:
+def probe_one(name: str, pack: str, pages: int, timeout_min: float, mem_limit: int | None = None,
+              budget_min: float = DEFAULT_BUDGET_MIN) -> dict:
     dl = _run_child(name, "download", pack, pages, DOWNLOAD_TIMEOUT_MIN * 60)
     if dl["status"] != "ok":
         dl["error"] = f"download: {dl['error']}"
         return dl
-    return _run_child(name, "run", pack, pages, timeout_min * 60)
+    return _run_child(name, "run", pack, pages, timeout_min * 60, mem_limit, budget_min)
 
 
 def run_probe(pack: str = DEFAULT_PACK, pages: int = DEFAULT_PAGES, only: list[str] | None = None,
-              timeout_min: float = DEFAULT_TIMEOUT_MIN, out: Path | None = None) -> dict:
+              timeout_min: float = DEFAULT_TIMEOUT_MIN, out: Path | None = None,
+              budget_min: float = DEFAULT_BUDGET_MIN) -> dict:
     host = host_facts()
     avail = host["mem_available_mb"] * _MB
     names = list(models.RETRIEVERS)
@@ -304,7 +396,7 @@ def run_probe(pack: str = DEFAULT_PACK, pages: int = DEFAULT_PAGES, only: list[s
         else:
             print(f"  [{name}] downloading and measuring ...", flush=True)
             t0 = time.time()
-            e = probe_one(name, pack, pages, timeout_min)
+            e = probe_one(name, pack, pages, timeout_min, int(avail * MEM_GUARD_FRACTION), budget_min)
             print(f"  [{name}] {e['status']} in {time.time() - t0:.0f}s", flush=True)
         entries[name] = e
         doc = build_doc(host, pack, pages, {n: entries[n] for n in names if n in entries})
@@ -328,7 +420,9 @@ def print_table(doc: dict) -> None:
 
 
 def main(args: argparse.Namespace) -> int:
-    run_probe(args.pack, args.pages, args.only or None, args.timeout_min)
+    if getattr(args, "checkpoint_dtype", False):
+        os.environ["CRB_PROBE_DTYPE"] = "checkpoint"  # inherited by the per-model subprocesses
+    run_probe(args.pack, args.pages, args.only or None, args.timeout_min, budget_min=args.budget_min)
     return 0
 
 
@@ -336,6 +430,10 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--pack", default=DEFAULT_PACK, help=f"pack whose pages are encoded (default {DEFAULT_PACK})")
     p.add_argument("--pages", type=int, default=DEFAULT_PAGES, help=f"pages to time per model (default {DEFAULT_PAGES})")
     p.add_argument("--only", action="append", metavar="NAME", help="only this model (repeatable); other rows are kept")
+    p.add_argument("--budget-min", type=float, default=DEFAULT_BUDGET_MIN,
+                   help=f"stop timing a model after this many minutes even if fewer pages are done (default {DEFAULT_BUDGET_MIN:g})")
+    p.add_argument("--checkpoint-dtype", action="store_true",
+                   help="run bf16 models as bf16 even on a CPU without hardware bf16 (very slow; default: float32 there)")
     p.add_argument("--timeout-min", type=float, default=DEFAULT_TIMEOUT_MIN,
                    help=f"per-model limit for load + encode, minutes (default {DEFAULT_TIMEOUT_MIN:g})")
 
@@ -346,8 +444,9 @@ def _child_main(argv: list[str]) -> int:
     ap.add_argument("--stage", choices=("download", "run"), required=True)
     ap.add_argument("--pack", default=DEFAULT_PACK)
     ap.add_argument("--pages", type=int, default=DEFAULT_PAGES)
+    ap.add_argument("--budget-min", type=float, default=DEFAULT_BUDGET_MIN)
     a = ap.parse_args(argv)
-    res = _child(a.one, a.stage, a.pack, a.pages)
+    res = _child(a.one, a.stage, a.pack, a.pages, a.budget_min * 60)
     print(RESULT_PREFIX + json.dumps(res), flush=True)
     return 0
 

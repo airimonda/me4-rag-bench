@@ -79,3 +79,23 @@ def test_run_probe_without_ml_libs_marks_small_models_unsupported_or_error(tmp_p
     assert doc["models"]["BM25S"]["status"] == "no_model"
     assert doc["models"]["Qwen3-8B"]["status"] == "too_big"
     assert json.loads((tmp_path / "probe.json").read_text())["models"].keys() == doc["models"].keys()
+
+
+def test_memory_guard_protects_the_machine():
+    mb = 1024 * 1024
+    limit = int(0.9 * 2700 * mb)
+    assert probe.memory_guard(1000 * mb, 1500 * mb, limit) is None
+    assert "does not fit" in probe.memory_guard(2600 * mb, 1500 * mb, limit)
+    assert "left on the machine" in probe.memory_guard(1000 * mb, 50 * mb, limit)
+    assert probe.memory_guard(10**12, 10**12, None) is None  # download stage: no limit
+
+
+
+def test_bf16_only_where_the_cpu_has_it():
+    pi4 = "Features\t: fp asimd evtstrm crc32 cpuid\nModel\t: x"
+    pi5ish = "Features\t: fp asimd bf16 i8mm"
+    x86 = "flags\t\t: fpu avx2 avx512_bf16"
+    assert not probe.cpu_has_native_bf16(pi4) and probe.cpu_has_native_bf16(pi5ish) and probe.cpu_has_native_bf16(x86)
+    assert probe.compute_dtype("BF16", False) == "fp32"
+    assert probe.compute_dtype("BF16", True) == "bf16"
+    assert probe.compute_dtype("F32", True) == "fp32"

@@ -184,7 +184,7 @@ What it does: it reads your Pi's memory from `/proc/meminfo`. A model whose weig
 the free memory is marked `too_big` and is not downloaded. Every other model is downloaded from
 Hugging Face and run in its own process on the CPU: it loads, encodes 16 real pages of
 `vidore_v3_hr` (text models read `<page>.md`, capped at 512 tokens; image models read `<page>.png`),
-and reports load time, memory after loading, peak memory and pages per minute. A model that runs out
+and reports load time, memory after loading, peak memory and pages per minute. It stops timing after 10 minutes per model (`--budget-min`), because a model that needs minutes per page is far too slow anyway. A model that would use more than 90% of the free memory is stopped, so your Pi does not freeze. On a CPU without hardware bfloat16 (a Pi 4), bf16 models run as float32; PyTorch's bf16 emulation is more than 10 times slower there. A model that runs out
 of memory is recorded as an error; that is a valid result.
 
 Notes:
