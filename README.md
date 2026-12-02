@@ -2,7 +2,9 @@
 
 `crb` is a benchmark for document question-answering (RAG) systems running on a Raspberry Pi. It evaluates a system through a small HTTP interface, scores it on open datasets that have published results, and produces an offline report that places the run within those published results.
 
-Each run reports four layers of answer quality, latency measured on the device, token cost, and device health (temperature, throttling, power, CPU and memory) sampled once per second. Results are expressed as a rank among the published systems that are comparable to the host (every on-device component fits the memory, and with `crb probe` the ingest-time budget, measured on that machine), with ties defined by the run's 95% confidence interval. Rows that are not comparable are listed with the reason.
+Each run reports four layers of answer quality, latency measured on the device (split into local compute and LLM wait), token cost, and device health (temperature, throttling, power, CPU and memory) sampled once per second.
+
+Results are ranked only against published systems that are **comparable to the host**: every component a published system would run on the device must fit that device, measured on it at run time (available memory from `/proc/meminfo`, exact checkpoint sizes, and with `crb probe` measured peak RSS and ingest throughput). Nothing is assumed per board, so the same rule works on any Raspberry Pi and any RAM size. Ties are published values inside the run's 95% confidence interval; there is no median reference. Rows that are not comparable are still listed, with the reason.
 
 > **Required before use:** your system must be wrapped in an *adapter*, a small HTTP server on the Pi that exposes four endpoints. The benchmark cannot run without it. See [Before you start](#before-you-start-an-adapter-is-required).
 
@@ -11,7 +13,8 @@ Each run reports four layers of answer quality, latency measured on the device, 
 - **Architecture-agnostic.** Any system that implements four HTTP endpoints can be evaluated, whether it uses text chunks, page images, tool-using agents, long context or a knowledge graph.
 - **Comparable with the literature.** Datasets, metrics and judges follow ViDoRe V3 and CRAG, so scores can be read against the published tables.
 - **Layered diagnosis.** Retrieval, generation with the correct pages, and the full pipeline are scored separately, and every question is attributed to the layer that failed.
-- **Measured on the device.** Latency, ingest time and resource use are recorded on the Pi itself; token use is counted by a local proxy rather than self-reported.
+- **Measured on the device.** Latency, ingest time and resource use are recorded on the Pi itself; token use is counted by a local proxy rather than self-reported. Each answer's time is split into local compute and LLM wait.
+- **Hardware-aware comparison.** The published rows a run is ranked against are chosen per machine from measured memory (and, with `crb probe`, measured peak RSS and pages/min), so a 2 GB Pi 4 and an 8 GB Pi 5 are each compared with what they can actually run.
 - **Plug and play.** One install script, an interactive wizard, pre-flight checks, resumable runs and a self-contained HTML report.
 
 ## Before you start: an adapter is required
@@ -176,6 +179,7 @@ Use `tmux` for long runs so that a dropped SSH session does not stop the run. Th
 | `crb score RUN_DIR` | Re-judge and re-score a run (cached judgments are reused at no cost) |
 | `crb report RUN_DIR` | Rebuild `report.html` and `summary.md` from `results.json` |
 | `crb serve` | Serve the runs folder read-only over HTTP |
+| `crb probe` | Measure, on this Pi, peak memory (VmHWM) and pages/min of each published retriever whose weights fit; writes `$CRB_DATA/probe.json`, which later runs use for the comparability rule. Optional extra: `pip install -e '.[probe]'`. Downloads the models, uses no LLM tokens |
 | `crb fetch --dev` | Build a tiny offline dataset for development |
 
 ## Evaluation
@@ -189,6 +193,13 @@ Use `tmux` for long runs so that a dropped SSH session does not stop the run. Th
 | Latency | How fast is it on the device? | Time to first token and total time (p50, p90), ingest rate | All answers |
 | Cost | What does a run cost? | Tokens and USD per answer | Local token proxy |
 | Device health | Does the device stay within limits? | Peak temperature, time throttled, under-voltage, CPU, memory | 1 Hz sampler |
+
+### Report layout
+
+1. **Latency breakdown:** local compute vs LLM wait per answer, TTFT, ingest, retrieval, TCP connect time to the LLM provider.
+2. **Hardware profile and comparability rule:** host board, cores, MemTotal, memory available to the system, and every published retriever with exact params, dtype, weight size and whether it fits this host.
+3. **Results vs comparable published systems:** per test, rank among comparable rows, rows inside the 95% CI, gap to the best comparable row, and rank in the full table; excluded rows listed with the reason.
+4. **Pi health**, 5. **Failure diagnosis**, 6. **Cost**, 7. **Worst answers**, 8. **Files**.
 
 The official run uses a fixed stratified sample (`class-v1`, seed 7). Accuracy figures carry 95% bootstrap intervals with a finite-population correction. Formulas, judge configuration, sampling and deviations from the original papers are documented in [docs/METHOD.md](docs/METHOD.md).
 
@@ -213,11 +224,53 @@ See [datasets/LICENSES.md](datasets/LICENSES.md). CRAG data may be used for non-
 | `judgments.jsonl` | Judge decisions |
 | `health.csv` | Device samples, one per second |
 | `proxy.jsonl` | Model calls with tokens and cost |
+| `probe.json` | Copy of this machine's `crb probe` results, if any |
 | `run.log` | Run log |
 
-## Runtime and cost
+## Runtime and token spend
 
-An official run takes about 1.5 hours on a Raspberry Pi 4 and uses about 8 million tokens. With a flash-class model the system under test costs about USD 3.40, and judging costs about USD 1.90. Details are in [docs/GUIDE.md](docs/GUIDE.md).
+Spend has two parts: **your system's** LLM tokens (depend on your prompts and model) and the **judges'** (fixed by the benchmark). Retrieval (layer 1) uses no LLM tokens unless your `/retrieve` calls one. All figures below are measured with the token proxy and the judges' billing on real runs; projections multiply measured per-answer rates by question counts.
+
+### Judges (same for every system)
+
+| Judge | Used for | Measured cost per answer |
+|---|---|---|
+| GPT-5.2 (ViDoRe prompt) | Layers 2 and 3, one call per answer | ≈ USD 0.0030 |
+| GPT-3.5-turbo + Llama 3.1 70B (CRAG auto-eval) | Layer 4, two calls per answer; exact matches are scored by rule for free (≈ 17%) | ≈ USD 0.00063 |
+
+| Mode | Answers judged | Judge cost |
+|---|---|---|
+| `--official` (`class-v1`) | 200 + 200 ViDoRe, 400 CRAG | USD 1.45 (measured) |
+| `--full` | 533 + 533 ViDoRe, 1,335 CRAG | ≈ USD 4.0 (projected) |
+
+### System under test: reference measurements
+
+One student system on a Raspberry Pi 4 (4 GB): BM25 retrieval, `minimax/minimax-m3.1-flash` via OpenRouter for answers.
+
+| Run | Answers (L2 / L3 / L4) | Input tokens | Output tokens | System cost | Judge cost | Wall time |
+|---|---|---|---|---|---|---|
+| `--official`, `class-v1` | 194 / 194 / 397 | 9.60 M | 0.61 M | USD 1.12 | USD 1.45 | 4 h 12 min |
+| Custom light sample (30 + 30 ViDoRe, 100 CRAG) | 54 / 54 / 97 | 3.26 M | 0.45 M | USD 1.18 | USD 0.41 | 1 h 03 min |
+
+The light run's system cost includes USD 0.97 for page-image reading during ingest (`google/gemini-3.5-flash-lite`, 390 calls, 0.83 M tokens); its answering cost was USD 0.22.
+
+Measured tokens per answer for this system (official run):
+
+| Layer | Input | Output |
+|---|---|---|
+| L2, gold pages | ≈ 6,000 | ≈ 630 |
+| L3, end to end | ≈ 11,700 | ≈ 790 |
+| L4, CRAG (five web pages) | ≈ 15,600 | ≈ 840 |
+
+Projected for a `--full` run of the same system: ≈ 32 M tokens and ≈ USD 3.5 for the system, plus ≈ USD 4.0 for the judges.
+
+### Estimating your own spend
+
+1. Run `crb remote ... --smoke` (10 questions per test).
+2. Read tokens and USD per answer from the report's Cost section (or `results.json` → `metrics.cost`).
+3. Multiply by the answer counts of the mode (official: 200 / 200 / 400; full: 533 / 533 / 1,335), add ingest-time LLM calls if your system makes any, and add the judge cost above.
+
+Wall time scales with your per-answer latency: answers are sent one at a time, so time ≈ number of answers × your mean answer time + ingest.
 
 ## Documentation
 
