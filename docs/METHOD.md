@@ -13,7 +13,7 @@ Your system is split into layers so a bad score can be traced to its cause.
 
 Speed, cost and Pi health are measured next to these, on every run. They are never merged into the quality scores.
 
-You are compared with published systems only. The report inserts your number into the published table of each test. It shows your rank (1 = best), and whether you are above or below the median of the published rows (your own row is not in the median).
+You are compared with published systems only, and only with those comparable to your machine (see Resources). The report inserts your number into the comparable rows of each published table and shows your rank (1 = best), which rows fall inside your 95% CI, and your rank in the full table.
 
 ## Data
 
@@ -87,9 +87,9 @@ Accuracy is measured on a sample, so it has an error bar.
 - Finite-population correction: when the sample (`n`) comes from a pack of `N` questions, the half-width is multiplied by `sqrt((N - n) / (N - 1))`. When `n == N` the bar is 0 (exact).
 - Read the bar before the rank. If the published number is inside your bar, you are close to it. A close result needs `--full` to settle.
 
-## Ranks and the median
+## Ranks
 
-For each test, your number is placed into the published table (`crb/literature.py`). Rank 1 is best. The median uses the published rows only. The side is "above", "below" or "at" the median. There are no pass/fail verdicts: the report shows where you stand, nothing more.
+For each test, your number is placed among the comparable published rows (`crb/literature.py`, filtered by `metrics.resources.comparable`). Rank 1 is best, at the one-decimal precision of the paper tables. A published value inside [you − CI, you + CI] is a tie (not separable at 95%); values outside are clearly higher or lower. The rank in the full, unfiltered table is reported next to it. There is no median reference and no pass/fail verdict.
 
 ## Speed
 
@@ -130,6 +130,17 @@ Sampled every second for the whole run (`health.csv`). Sources:
 | `phase` | what the run was doing |
 
 The four flags: under-voltage now, frequency capped now, throttled now, soft temperature limit now. "Seconds throttled" counts seconds where any of the last three was set. "Under-voltage" is true if it was seen at any second. Missing sources leave empty cells, and the report says "not available" (normal on a laptop). The sampler uses well under 1% of one core.
+
+## Resources and comparability
+
+Everything about the machine is read on the host during the run; nothing is assumed per board.
+
+- **Available memory** = minimum MemAvailable over the run + maximum adapter RSS (health.csv). The adapter's own memory is memory your system could give to any retriever. Swap is not counted. Fallback: MemAvailable at preflight.
+- **Model side** (`crb/models.py`): exact parameter counts and checkpoint weight bytes of the 21 published retrievers, from the Hugging Face checkpoints (safetensors metadata and file sizes; LoRA models = base + adapter).
+- **Rule without a probe:** a retriever fits ⇔ weight bytes ≤ available memory. Necessary condition: if the weights do not fit, the model cannot load; activations are not counted, so this never wrongly excludes.
+- **Rule with `crb probe`** (`$CRB_DATA/probe.json`, copied into the run as `probe.json`, used only if board model and MemTotal match the run): a retriever fits ⇔ its measured peak RSS (VmHWM) ≤ available memory and its estimated full-pack ingest (pack pages ÷ measured pages/min) ≤ the harness ingest limit (60 min). A model that failed to load in the probe (OOM, crash) does not fit.
+- **Comparable rows:** L1 = retrievers that fit. L3 = pipelines whose retriever(s) fit (Table 3 rows use ColEmbed-3B-v2 and/or Jina-v4). L2 and L4 depend on the LLM only; when your answers go through a hosted LLM (seen by the token proxy) every published row is admissible, since those LLMs were hosted too.
+- **Latency split:** for each timed answer, LLM wait = union of the time spans of its proxy calls (matched on axis and question id; concurrent calls counted once); local = total − LLM wait. Calls that bypass the proxy count as local.
 
 ## Deviations from the papers
 

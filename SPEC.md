@@ -169,7 +169,8 @@ e2e, crag, judging.
    "health": {"temp_max": 78.4, "throttled_share": 0.031, "throttled_seconds": 161, "under_voltage": false, "cpu_p95": 88, "busiest_core_p95": 99, "mem_avail_min_mb": 612, "arm_mhz_min": 1000, "net_rtt_p50": 38, "net_rtt_p90": 120, "available": true}
  },
  "published": {...the literature tables, see crb/literature.py...},
- "ranks": {"retrieval.vidore_v3_hr": {"rank": 17, "of": 22, "median": 53.3, "side": "below"}, ...},
+ "ranks": {"retrieval.vidore_v3_hr": {"rank": 3, "of": 9, "n_comparable": 8, "tied": [], "higher": [...], "lower": [...],
+           "best": {"name": "LFM2-350M", "value": 53.2, "delta": -3.1}, "rank_all": 16, "of_all": 22}, ...},
  "worst": [ {"qid","pack","question","gold","answer","tag"} x up to 10 ],
  "notes": ["..."]}
 ```
@@ -190,8 +191,9 @@ e2e, crag, judging.
   `sqrt((N-n)/(N-1))` applied to the half-width when sampling from a pack of size N. Exact when n == N.
 - Diagnosis per ViDoRe answer-sample question: correct (axis 3 Correct) / retrieval miss (no gold page in the
   axis-1 top 10) / generation miss (gold-pages axis 2 not Correct) / integration miss (otherwise).
-- Ranks: insert the student value into each published table (`crb/literature.py`), rank 1 = best; median of
-  the published rows only; side = above/below/at.
+- Ranks: insert the student value into the published rows comparable to the host (`metrics.resources.comparable`,
+  see docs/METHOD.md "Resources and comparability"), rank 1 = best; ties = published values inside the student's
+  95% CI; also the rank in the full table. No median.
 - Judge results are cached by `(judge model, prompt hash, qid, answer hash)` in `~/.cache/crb/judge.sqlite`
   so `crb score` can be re-run for free.
 
@@ -216,7 +218,7 @@ crb serve [RUN_DIR] [--port 8302]     # serve runs/ read-only on 0.0.0.0 and pri
 crb baseline        # start the reference adapter (examples/baseline_adapter.py) on :8000
 ```
 Messages are plain English, one line per problem with the fix. Ctrl-C stops cleanly; everything done is kept.
-At the end: a terminal summary (rank and above/below median per test, latency p90, cost, peak temp) and the
+At the end: a terminal summary (rank among comparable published rows per test, latency p90, cost, peak temp) and the
 report path. On a laptop, a desktop notification when done (macOS `osascript`, Linux `notify-send`), ignored
 if unavailable.
 

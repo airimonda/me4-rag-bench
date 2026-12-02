@@ -5,10 +5,10 @@ import os
 from pathlib import Path
 from typing import Any
 
-LAYERS = (("retrieval", "Layer 1 · finds the right pages", "ndcg10", "nDCG@10"),
-          ("gold", "Layer 2 · answers with the right pages", "acc", "% correct"),
-          ("e2e", "Layer 3 · whole system", "acc", "% correct"),
-          ("crag", "Layer 4 · avoids making things up", "truthfulness", "truthfulness"))
+LAYERS = (("retrieval", "L1 retrieval", "ndcg10", "nDCG@10"),
+          ("gold", "L2 generation, gold pages", "acc", "accuracy"),
+          ("e2e", "L3 end-to-end", "acc", "accuracy"),
+          ("crag", "L4 CRAG Task 1", "truthfulness", "truthfulness"))
 
 
 def _f(v: Any, d: int = 1) -> str:
@@ -24,7 +24,8 @@ def render(results: dict) -> str:
     ranks = results.get("ranks") or {}
     sess = results.get("session") or {}
     mode = results.get("mode", "official")
-    out: list[str] = ["# Class RAG Benchmark results", ""]
+    res = m.get("resources") or {}
+    out: list[str] = ["# Machine Exercise 4 Benchmark", ""]
     meta = [str(sess.get("student") or "unknown student"), f"mode {mode}", f"sample {sess.get('sample') or 'class-v1'}"]
     out.append(" · ".join(meta))
     out.append("")
@@ -33,32 +34,47 @@ def render(results: dict) -> str:
     if results.get("status") in ("interrupted", "incomplete", "running"):
         out += [f"> Run {results['status']}: scores cover only the questions answered so far.", ""]
 
-    sides = [r.get("side") for r in ranks.values()]
-    if sides:
-        out.append(f"**Above the median of published systems on {sides.count('above')} of {len(sides)} tests, "
-                   f"below on {sides.count('below')}.**")
-    else:
-        out.append("**No test could be compared with the published systems yet.**")
+    ts = res.get("time_split") or {}
+    ft = (m.get("latency") or {}).get("first_token") or {}
+    out.append("## Latency")
+    if ts.get("measured"):
+        lp, rp = ts.get("local_ms") or {}, ts.get("remote_ms") or {}
+        share = ts.get("remote_share")
+        out.append(f"- Per answer: local compute p50 {_sec(lp.get('p50'))} (p90 {_sec(lp.get('p90'))}), "
+                   f"LLM wait p50 {_sec(rp.get('p50'))} (p90 {_sec(rp.get('p90'))})"
+                   + (f"; LLM-wait share {share * 100:.0f}%" if isinstance(share, (int, float)) else "") + ".")
+    out.append(f"- TTFT p50 {_sec(ft.get('p50'))}, p90 {_sec(ft.get('p90'))}.")
     out.append("")
-    out += ["| Test | Metric | You | Rank | vs median |", "|---|---|---|---|---|"]
+
+    out.append("## Results vs comparable published systems")
+    mem = res.get("memory") or {}
+    if mem.get("available_mb"):
+        pr = res.get("probe") or {}
+        out.append(f"Comparable = every on-device component fits this machine: {mem['available_mb']:,.0f} MB available "
+                   f"({'crb probe measurements' if pr.get('used') else 'checkpoint weights vs available memory'}). "
+                   "Hosted LLMs always admissible. Ties = published value inside your 95% CI.")
+        out.append("")
+    out += ["| Test | Metric | You | Rank (comparable) | Within CI | All published |", "|---|---|---|---|---|---|"]
     for layer, title, field, unit in LAYERS:
         for pack, mm in sorted((m.get(layer) or {}).items()):
             v = mm.get(field)
             if v is None:
-                out.append(f"| {title} · {pack} | {unit} | not judged | – | – |")
+                out.append(f"| {title} · {pack} | {unit} | not judged | – | – | – |")
                 continue
             ci = mm.get("ci95")
             you = _f(v) + (f" ± {_f(ci)}" if ci else "")
             rk = ranks.get(f"{layer}.{pack}")
-            rank = f"{rk['rank']} of {rk['of']}" if rk else "–"
-            side = f"{rk['side']} ({_f(rk['median'])})" if rk else "–"
-            out.append(f"| {title} · {pack} | {unit} | {you} | {rank} | {side} |")
+            if not rk:
+                out.append(f"| {title} · {pack} | {unit} | {you} | – | – | – |")
+            elif not rk.get("n_comparable"):
+                out.append(f"| {title} · {pack} | {unit} | {you} | none comparable | – | {rk.get('rank_all')} of {rk.get('of_all')} |")
+            else:
+                tie = f"{len(rk.get('tied') or [])} of {rk['n_comparable']}" if ci else "–"
+                out.append(f"| {title} · {pack} | {unit} | {you} | {rk['rank']} of {rk['of']} | {tie} | "
+                           f"{rk.get('rank_all')} of {rk.get('of_all')} |")
     out.append("")
 
-    ft = (m.get("latency") or {}).get("first_token") or {}
-    tot = (m.get("latency") or {}).get("total") or {}
-    out.append(f"- Speed: first token p50 {_sec(ft.get('p50'))}, p90 {_sec(ft.get('p90'))}; "
-               f"total answer p90 {_sec(tot.get('p90'))}.")
+    out.append("## Cost, Pi health, machine")
     c = m.get("cost") or {}
     if c.get("measured") or isinstance(c.get("judge_usd"), (int, float)):
         bits = []
@@ -77,11 +93,28 @@ def render(results: dict) -> str:
                    + (", under-voltage seen" if h.get("under_voltage") else "") + ".")
     else:
         out.append("- Pi health: no Pi stats.")
+    out += _machine(res)
     notes = results.get("notes") or []
     if notes:
         out += ["", "Notes:"] + [f"- {n}" for n in notes]
     out.append("")
     return "\n".join(out)
+
+
+def _machine(r: dict) -> list[str]:
+    out: list[str] = []
+    ma, mem, pr = r.get("machine") or {}, r.get("memory") or {}, r.get("probe") or {}
+    if ma.get("model"):
+        out.append(f"- Host: {ma['model']}, {ma.get('cpus') or '?'} cores, MemTotal {_f(ma.get('mem_total_mb'), 0)} MB.")
+    if mem.get("available_mb"):
+        out.append(f"- Available for the system: {mem['available_mb']:,.0f} MB "
+                   f"(min MemAvailable {_f(mem.get('mem_avail_min_mb'), 0)} + adapter RSS max {_f(mem.get('adapter_rss_max_mb'), 0)}).")
+    retr = r.get("retrievers") or {}
+    if retr:
+        fit = [n for n, v in retr.items() if v.get("fits")]
+        out.append(f"- Published retrievers that fit: {len(fit)} of {len(retr)} ({', '.join(fit)}); basis: "
+                   + ("crb probe" if pr.get("used") else f"weights only ({pr.get('reason') or 'no probe'})") + ".")
+    return out
 
 
 def write(run_dir: Path, results: dict) -> Path:

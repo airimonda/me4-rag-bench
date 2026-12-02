@@ -22,6 +22,15 @@ Check yours with `crb check`.
 
 Reply: `{"ok": true, "name": "my-system", "version": "1.0"}`. The name and version appear in the report.
 
+Optional: add `"resources"` to say what your retriever is. The report then ranks your retrieval score among the published retrievers small enough for a Pi CPU (under 1,000M parameters):
+
+```json
+{"ok": true, "name": "my-system", "version": "1.0",
+ "resources": {"retriever": "BM25", "retriever_params_m": 0}}
+```
+
+`retriever_params_m` is the size in millions of parameters (0 for BM25, 33 for a 33M embedding model, the sum if you combine several). If you forgot, add it after the run: `crb report RUN_DIR --retriever BM25 --retriever-params-m 0`.
+
 ```bash
 curl http://127.0.0.1:8000/health
 ```

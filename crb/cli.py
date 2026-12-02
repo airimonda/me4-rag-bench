@@ -55,9 +55,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("run_dir")
     s.add_argument("--judge-model", help="override the judge model")
     s.add_argument("--no-judge", action="store_true", help="score what needs no judge (retrieval) only")
+    _add_declare_flags(s)
 
     rp = sub.add_parser("report", help="rebuild report.html and summary.md from results.json")
     rp.add_argument("run_dir")
+    _add_declare_flags(rp)
 
     sv = sub.add_parser("serve", help="serve the runs folder read-only so you can open the report from your laptop")
     sv.add_argument("run_dir", nargs="?")
@@ -79,7 +81,24 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--run", help="run folder on the Pi (default: the newest)")
     pl.add_argument("--wait", action="store_true", help="wait for the run that is going on now to finish first")
     _add_remote_flags(pl)
+
+    pr = sub.add_parser("probe", help="measure peak memory and speed of the published retrievers on this machine "
+                                      "(downloads them; writes probe.json)")
+    from . import probe
+    probe.add_arguments(pr)
     return p
+
+
+def _add_declare_flags(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--retriever", help="name of your retriever, for the resource section (e.g. BM25)")
+    p.add_argument("--retriever-params-m", type=float, metavar="M",
+                   help="retriever size in millions of parameters (0 for BM25); overrides /health")
+
+
+def _save_declared(d: Path, args) -> None:
+    if getattr(args, "retriever", None) is not None or getattr(args, "retriever_params_m", None) is not None:
+        from .score import resources
+        resources.write_override(d, args.retriever, args.retriever_params_m)
 
 
 def _add_remote_flags(p: argparse.ArgumentParser) -> None:
@@ -163,6 +182,7 @@ def _cmd_score(args) -> int:
     d, sess = _load_run(args.run_dir)
     if sess is None:
         return 2
+    _save_declared(d, args)
     results = runner.score_and_report(d, sess.get("mode") or "official", not args.no_judge, None, args.judge_model)
     if results is None:
         return 1
@@ -178,6 +198,19 @@ def _cmd_report(args) -> int:
     except (OSError, ValueError):
         print(f"{d} has no usable results.json. Run `crb score {d}` first.")
         return 2
+    _save_declared(d, args)
+    try:  # refresh the resource section; it needs no judge (older results.json files lack it)
+        from . import literature
+        from .score import resources
+        results["published"] = literature.published()  # same values, plus retriever sizes
+        results.setdefault("metrics", {})["resources"] = resources.from_run_dir(
+            d, results.get("session") or {}, results["metrics"])
+        if results.get("mode") != "smoke":
+            from .score.results import compute_ranks
+            results["ranks"] = compute_ranks(results["metrics"], results["metrics"]["resources"].get("comparable"))
+        (d / "results.json").write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001
+        print(f"Could not refresh the resource section ({type(exc).__name__}: {exc}).")
     rc = 0
     for mod, what in (("crb.report.html", "report.html"), ("crb.report.summary", "summary.md")):
         try:
@@ -214,6 +247,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "fetch":
             from crb.data import fetch
             return int(fetch.main(args) or 0)
+        if args.cmd == "probe":
+            from . import probe
+            return probe.main(args)
         if args.cmd == "serve":
             from . import serve
             return serve.serve(args.run_dir, args.port)

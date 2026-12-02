@@ -203,6 +203,8 @@ def pi_info() -> dict:
         for line in Path("/proc/meminfo").read_text().splitlines():
             if line.startswith("MemTotal:"):
                 info["mem_total_mb"] = round(int(line.split()[1]) / 1024)
+            elif line.startswith("MemAvailable:"):
+                info["mem_available_mb"] = round(int(line.split()[1]) / 1024)
     except (OSError, ValueError):
         pass
     return info
@@ -434,7 +436,7 @@ _MAIN_METRIC = {"retrieval": ("ndcg10", "nDCG@10"), "gold": ("acc", "accuracy"),
 
 
 def print_summary(results: dict, run_dir: Path) -> None:
-    """Terminal summary: rank and above/below median per test, latency p90, cost, peak temperature."""
+    """Terminal summary: rank among comparable published rows per test, latency p90, cost, peak temperature."""
     m = results.get("metrics", {}) or {}
     print("\n=== Results ===")
     ranks = results.get("ranks", {}) or {}
@@ -443,8 +445,13 @@ def print_summary(results: dict, run_dir: Path) -> None:
         metric, label = _MAIN_METRIC.get(axis, (None, ""))
         val = (m.get(axis, {}).get(pack, {}) or {}).get(metric)
         val_s = f"{label} {val:g}  " if isinstance(val, (int, float)) else ""
-        side = {"above": "above", "below": "below", "at": "at"}.get(r.get("side"), "?")
-        print(f"  {key:<34} {val_s}rank {r.get('rank')} of {r.get('of')}  ({side} the published median {r.get('median')})")
+        ties = len(r.get("tied") or [])
+        extra = f", {ties} within 95% CI" if r.get("ci95") else ""
+        if not r.get("n_comparable"):
+            print(f"  {key:<34} {val_s}no comparable published row on this machine")
+        else:
+            print(f"  {key:<34} {val_s}rank {r.get('rank')}/{r.get('of')} comparable{extra}"
+                  f"  (all published: {r.get('rank_all')}/{r.get('of_all')})")
     if not ranks:
         print("  (no ranks available)")
     p90 = ((m.get("latency", {}) or {}).get("first_token") or {}).get("p90")
@@ -525,6 +532,13 @@ def run(cfg: RunConfig, *, skip_preflight: bool = False) -> int:
         "judge": not cfg.no_judge})
     runner.notes = list(old.get("notes") or [])
     runner._write_session()
+    try:  # snapshot this machine's crb probe results with the run, so the report is reproducible
+        from . import models
+        src = Path(_packs().data_dir()) / models.PROBE_FILE
+        if src.exists() and not (run_dir / models.PROBE_FILE).exists():
+            shutil.copyfile(src, run_dir / models.PROBE_FILE)
+    except Exception as exc:  # noqa: BLE001
+        log.line(f"could not copy probe.json into the run ({type(exc).__name__}: {exc})")
 
     sampler, merge_health = _start_health(run_dir, cfg.adapter, state, log, runner.notes)
     proxy = _start_proxy(run_dir, state, log, runner.notes)

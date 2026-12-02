@@ -98,16 +98,16 @@ What happens, in order:
 
 Questions go one at a time, so one answer never slows another. The first 3 questions after each ingest are scored but left out of the speed numbers (a system is slow when it is cold).
 
-Time and cost for the official run:
+Time and cost of one measured official run (Pi 4, BM25 + minimax-m3.1-flash; yours depends on your system):
 
-| | Value |
+| | Measured |
 |---|---|
-| Time on a Pi 4 | about 1.5 hours |
-| Tokens | about 8 million |
-| Your system (flash-class model such as minimax-m3.1-flash) | about $3.40 |
-| Judges | about $1.90, paid by the class key |
+| Wall time | 4 h 12 min (time ≈ answers × your mean answer time + ingest) |
+| System tokens | 9.60 M in, 0.61 M out |
+| System cost | USD 1.12 |
+| Judges | USD 1.45, paid by the class key (same for every system) |
 
-A bigger model costs more. `crb run --full` runs every question and costs about three times more. Use it only if you want smaller error bars.
+`crb run --full` judges 533 + 533 ViDoRe and 1,335 CRAG answers: ≈ USD 4.0 for the judges and about 3× the official run's system tokens. Use it only if you want smaller error bars. To estimate your own spend, run `--smoke` and multiply the report's per-answer tokens by the mode's answer counts (see README, "Runtime and token spend").
 
 You can press Ctrl-C at any time. Everything done so far is kept.
 
@@ -139,7 +139,7 @@ Another option is `crb serve` on the Pi, which prints a link like `http://192.16
 
 In the report:
 
-- For each test you see your number, your rank among the published systems, and whether you are above or below their median.
+- For each test you see your number, your rank among the published systems comparable to your Pi, how many of them fall inside your 95% CI, and your rank in the full published table.
 - The bar next to a score is the 95% error bar (we ran a sample, not every question).
 - Speed shows p50 and p90. p90 is the time 9 in 10 answers beat.
 - The diagnosis tells you if misses came from retrieval, generation, or the two together.
@@ -166,6 +166,39 @@ CRB_DATA=~/my-tune-data crb run --sample <name>
 
 Packs whose name contains `crag` are scored on the CRAG axis, the others on the ViDoRe axes. Runs
 on a custom sample are marked "not comparable" and show no published ranks.
+
+## 12. Measure which published retrievers fit your Pi (optional)
+
+The report compares you with published systems. Whether a published retriever is "comparable" to your
+Pi is decided on your Pi, not from a table. By default it is: the model's weight files fit in the
+memory your Pi has free. If you also run the probe, the rule uses measured numbers instead: the
+model's peak memory (VmHWM) must fit in free memory, and encoding the whole pack must take at most
+one hour at the speed measured on your Pi.
+
+```bash
+pip install 'crb[probe]'      # torch, transformers, sentence-transformers, pylate, colpali-engine
+crb probe                     # all retrievers; --only NAME (repeatable), --pages N, --pack P, --timeout-min M
+```
+
+What it does: it reads your Pi's memory from `/proc/meminfo`. A model whose weights are larger than
+the free memory is marked `too_big` and is not downloaded. Every other model is downloaded from
+Hugging Face and run in its own process on the CPU: it loads, encodes 16 real pages of
+`vidore_v3_hr` (text models read `<page>.md`, capped at 512 tokens; image models read `<page>.png`),
+and reports load time, memory after loading, peak memory and pages per minute. It stops timing after 10 minutes per model (`--budget-min`), because a model that needs minutes per page is far too slow anyway. A model that would use more than 90% of the free memory is stopped, so your Pi does not freeze. On a CPU without hardware bfloat16 (a Pi 4), bf16 models run as float32; PyTorch's bf16 emulation is more than 10 times slower there. A model that runs out
+of memory is recorded as an error; that is a valid result.
+
+Notes:
+
+- On a Pi, `pip` may pick a GPU build of torch (very large). Install the CPU build first:
+  `pip install torch --index-url https://download.pytorch.org/whl/cpu`. If `pylate` cannot be installed
+  because its `fast-plaid` dependency has no wheel for your Pi, run `pip install --no-deps pylate`;
+  the probe only encodes documents and does not need `fast-plaid`.
+- On a 4 GB Pi this downloads about 7 GB (it goes to the Hugging Face cache, `~/.cache/huggingface`)
+  and takes one to two hours on a Pi 4 (the image models are the slowest: about a minute per page). Run it under `nohup` or `tmux`, with nothing else running.
+- Results are stored per machine in `$CRB_DATA/probe.json` (default `~/crb-data/probe.json`). The file
+  is rewritten after every model, so a stopped probe keeps what it measured. Re-run one model with `--only`.
+- Large models that use custom code (Jina, ColEmbed) are reported as `unsupported` if they would fit.
+  They never fit a 4 GB Pi.
 
 ## Good habits
 
