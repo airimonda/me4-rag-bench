@@ -290,12 +290,12 @@ Same system, same measured tokens per answer (official run: 9.75 M in, 0.62 M ou
 
 Read these as order-of-magnitude figures:
 
-- **List price vs billed:** the measured run was billed USD 1.13 for , below its USD 1.84 list-price estimate, because of provider prompt caching. Other models may get similar discounts.
+- **List price vs billed:** the measured run was billed USD 1.13 for `minimax/minimax-m3.1-flash`, below its USD 1.84 list-price estimate, because of provider prompt caching. Other models may get similar discounts.
 - **Tokenizers differ:** the same prompt can be ±20% tokens on another model.
 - **Reasoning models** also bill hidden reasoning tokens as output; with long reasoning, real cost can be several times the table.
 - **Not included:** ingest-time LLM calls (for example page-image captioning; USD 0.97 in the light run).
 
-Regenerate for your own run and models:  (fetches live prices).
+Regenerate for your own run and models: `python3 scripts/estimate_spend.py RUN_DIR --models openai/gpt-5-mini,qwen/qwen3.8-flash` (fetches live prices).
 
 ### Estimating your own spend
 
