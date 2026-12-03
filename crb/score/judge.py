@@ -26,6 +26,13 @@ CRAG_MODELS = ("openai/gpt-3.5-turbo-0613", "meta-llama/llama-3.1-70b-instruct")
 SMOKE_MODEL = "anthropic/claude-haiku-5.5"
 WORKERS = 4
 TIMEOUT_S = 120
+# Output cap per judge call (reasoning tokens count toward it). Without a cap OpenRouter reserves credit
+# for the model's full output limit on every request, so a key with a few dollars left gets HTTP 402
+# on judgments that really cost a fraction of a cent. A ViDoRe/CRAG verdict needs a few hundred tokens.
+MAX_TOKENS = 4096
+OUT_OF_CREDITS = ("The judge key is out of credits or over its spending limit (HTTP 402). Top up at "
+                  "openrouter.ai/settings/credits or raise the key's limit, then run `crb score RUN_DIR` again: "
+                  "judgments already made are cached and not paid twice.")
 
 PROMPT_DIR = Path(__file__).resolve().parent.parent / "prompts"
 
@@ -39,6 +46,10 @@ class JudgeError(Exception):
 
 class NoJudgeKey(JudgeError):
     pass
+
+
+class OutOfCredits(JudgeError):
+    """HTTP 402: no point sending further calls until the key is topped up."""
 
 
 @dataclass
@@ -217,6 +228,7 @@ class Judge:
         self.base = (base or judge_base()).rstrip("/")
         self.cache = cache if cache is not None else Cache()
         self.max_attempts = max_attempts
+        self.stopped: str | None = None   # set on HTTP 402: later calls fail fast without a request
         self.workers = workers
         self._sleep = sleep
         self.vidore_template = load_prompt("vidore_judge.txt")
@@ -229,7 +241,9 @@ class Judge:
     def _post(self, model: str, prompt: str, reasoning: str | None) -> tuple[str, float | None]:
         if not self.key:
             raise NoJudgeKey("No judge key: set CRB_JUDGE_KEY (or OPENROUTER_API_KEY) to judge answers.")
-        body: dict = {"model": model, "temperature": 0,
+        if self.stopped:
+            raise OutOfCredits(self.stopped)
+        body: dict = {"model": model, "temperature": 0, "max_tokens": MAX_TOKENS,
                       "messages": [{"role": "user", "content": prompt}],
                       "usage": {"include": True}}
         if reasoning:
@@ -246,6 +260,9 @@ class Judge:
             except requests.RequestException as e:
                 last = f"network error ({type(e).__name__})"
                 continue
+            if r.status_code == 402:
+                self.stopped = OUT_OF_CREDITS
+                raise OutOfCredits(OUT_OF_CREDITS)
             if r.status_code in (401, 403):
                 raise JudgeError(f"The judge key was rejected (HTTP {r.status_code}).")
             if r.status_code in (408, 409, 425, 429) or r.status_code >= 500:
