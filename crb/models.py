@@ -1,32 +1,12 @@
-"""Exact sizes of the published retrievers (ViDoRe V3 Table 9), and the probe.json contract.
+"""Exact sizes of the published retrievers (ViDoRe V3 Table 9).
 
 Sizes come from the checkpoints on Hugging Face, not from model names or the paper:
 `params` = safetensors header parameter count (models.safetensors metadata via the HF API);
 `weight_bytes` = sum of the weight files (*.safetensors / *.bin) in the repo. For LoRA models
 (ColPali family) both are base model + adapter. Retrieved 2026-12-02.
 
-The comparability rule (crb.score.resources) needs nothing else from the model side: whether a
-model fits a machine is decided on that machine, from its own /proc/meminfo, and, when the student
-ran `crb probe`, from peak RSS and throughput measured there.
-
-probe.json ($CRB_DATA/probe.json, written by `crb probe`, one per machine):
-{
-  "crb_probe": 1,
-  "time": "2026-12-02T12:00:00Z",
-  "host": {"model": "Raspberry Pi 4 Model B Rev 1.1", "machine": "aarch64", "cpus": 4,
-           "mem_total_mb": 3796, "mem_available_mb": 3153, "swap_total_mb": 2047},
-  "pages_sampled": 16,
-  "pack": "vidore_v3_hr",
-  "models": {
-    "<Table 9 name>": {
-      "hf_id": "...", "mode": "text" | "image" | "none",
-      "status": "ok" | "too_big" | "error" | "unsupported" | "no_model",
-      "weight_bytes": int, "load_s": float | null,
-      "rss_after_load_mb": float | null, "vmhwm_mb": float | null,
-      "pages_per_min": float | null, "error": str | null
-    }
-  }
-}
+The comparability rule (crb.score.resources) combines these sizes with the board profiles in
+crb.hardware (memory per board and RAM size, peak RSS and throughput measured once per model).
 """
 from __future__ import annotations
 
@@ -83,4 +63,3 @@ RETRIEVERS: dict[str, dict] = {
 
 SIZE_SOURCE = ("Params and weight bytes from the Hugging Face checkpoints (safetensors metadata and "
                "file sizes; LoRA models = base + adapter), retrieved 2026-12-02.")
-PROBE_FILE = "probe.json"

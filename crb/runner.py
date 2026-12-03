@@ -532,13 +532,6 @@ def run(cfg: RunConfig, *, skip_preflight: bool = False) -> int:
         "judge": not cfg.no_judge})
     runner.notes = list(old.get("notes") or [])
     runner._write_session()
-    try:  # snapshot this machine's crb probe results with the run, so the report is reproducible
-        from . import models
-        src = Path(_packs().data_dir()) / models.PROBE_FILE
-        if src.exists() and not (run_dir / models.PROBE_FILE).exists():
-            shutil.copyfile(src, run_dir / models.PROBE_FILE)
-    except Exception as exc:  # noqa: BLE001
-        log.line(f"could not copy probe.json into the run ({type(exc).__name__}: {exc})")
 
     sampler, merge_health = _start_health(run_dir, cfg.adapter, state, log, runner.notes)
     proxy = _start_proxy(run_dir, state, log, runner.notes)

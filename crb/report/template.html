@@ -206,7 +206,7 @@ details .scroll { padding: 0 1rem 0.5rem; }
 .say b { color: var(--you); }
 .rulebox { background: var(--accent-soft); border-radius: 10px; padding: 0.75rem 0.9rem; display: grid; gap: 0.35rem; font-size: 0.86rem; }
 .rulebox b { color: var(--accent); }
-table.mt td, table.mt th { padding: 0.25rem 0.5rem; font-size: 0.8rem; }
+table.mt td, table.mt th { padding: 0.25rem 0.35rem; font-size: 0.78rem; }
 tr.no td { color: var(--faint); }
 .excl { font-size: 0.8rem; color: var(--muted); }
 .excl summary { cursor: pointer; color: var(--fg); font-weight: 600; }
@@ -249,7 +249,7 @@ tr.no td { color: var(--faint); }
 </section>
 
 <section class="sec">
-  <div class="sec-head"><span class="n">2</span><h2>Hardware profile and comparability rule</h2><p>Machine side read on the host at runtime (/proc/device-tree, /proc/meminfo, cpufreq, adapter /proc/&lt;pid&gt;/status). No board table, no constants.</p></div>
+  <div class="sec-head"><span class="n">2</span><h2>Hardware profile and comparability rule</h2><p>Board and RAM read on the host (/proc/device-tree, /proc/meminfo) select a fixed board profile; the rule uses that profile's constants, so the same board and RAM always get the same comparable rows.</p></div>
   <div class="two">
     <div class="card">
       <h3>Host</h3>
@@ -317,7 +317,6 @@ tr.no td { color: var(--faint); }
   <div class="files">
     <div><code>report.html</code><span>this page, offline</span></div>
     <div><code>summary.md</code><span>results as Markdown</span></div>
-    <div><code>probe.json</code><span>crb probe measurements of this host (if run)</span></div>
     <div><code>results.json</code><span>every number here</span></div>
     <div><code>answers.jsonl</code><span>one line per question</span></div>
     <div><code>judgments.jsonl</code><span>one line per judged answer</span></div>
@@ -339,7 +338,7 @@ tr.no td { color: var(--faint); }
   try { D = JSON.parse(document.getElementById("crb-data").textContent) || {}; } catch (e) { D = {}; }
   var M = D.metrics || {}, R = D.ranks || {}, PUB = D.published || {}, S = D.session || {}, NOTES = D.notes || [];
   var H = M.health || {}, L = M.latency || {}, C = M.cost || {};
-  var RS = M.resources || {}, TS = RS.time_split || {}, MA = RS.machine || {}, MEM = RS.memory || {}, PR = RS.probe || {};
+  var RS = M.resources || {}, TS = RS.time_split || {}, MA = RS.machine || {}, MEM = RS.memory || {}, PF = RS.profile || {}, PFS = RS.profiles || [];
   var RT = RS.retrievers || {}, CMP = RS.comparable || {};
   function fmtP(m) { return !isNum(m) || m === 0 ? "–" : m >= 1000 ? (m / 1000).toFixed(2) + "B" : Math.round(m) + "M"; }
 
@@ -602,23 +601,24 @@ tr.no td { color: var(--faint); }
     st.push('<div class="stat"><span class="k">Board</span><span class="v" style="font-size:1rem">' + esc(MA.model || "not recorded") + '</span><span class="s">' + esc([MA.arch, MA.os ? String(MA.os).split("-").slice(0, 2).join(" ") : ""].filter(Boolean).join(" · ")) + "</span></div>");
     st.push('<div class="stat"><span class="k">CPU</span><span class="v">' + (isNum(MA.cpus) ? MA.cpus : "–") + ' <span>cores' + (isNum(MA.arm_mhz_max) ? " · " + f1(MA.arm_mhz_max / 1000, 2) + " GHz max" : "") + "</span></span></div>");
     st.push('<div class="stat"><span class="k">MemTotal</span><span class="v">' + (isNum(MA.mem_total_mb) ? group(MA.mem_total_mb) + " <span>MB</span>" : "–") + "</span></div>");
-    st.push('<div class="stat"><span class="k">Available to the system</span><span class="v">' + (isNum(MEM.available_mb) ? group(MEM.available_mb) + " <span>MB</span>" : "–") + '</span><span class="s">' +
-      (MEM.source === "run" ? "min MemAvailable " + group(MEM.mem_avail_min_mb) + " + adapter RSS max " + group(MEM.adapter_rss_max_mb) : MEM.source === "preflight" ? "MemAvailable at preflight" : "not measured") + "</span></div>");
+    st.push('<div class="stat"><span class="k">Board profile</span><span class="v">' + (isNum(PF.available_mb) ? group(PF.available_mb) + " <span>MB</span>" : "–") + '</span><span class="s">' +
+      esc((PF.label || "unknown") + " · available to the system (constant)" + (MEM.source === "run" ? " · measured in run: min MemAvailable " + group(MEM.mem_avail_min_mb) + " + adapter RSS " + group(MEM.adapter_rss_max_mb) : "")) + "</span></div>");
     html($("hwstats"), st.join(""));
     var lim = isNum(RS.ingest_limit_min) ? RS.ingest_limit_min : 60;
     html($("rule"), "<p><b>Rule.</b> Published row comparable ⇔ every component it would run on this host fits: " +
-      (PR.used ? "<b>peak RSS (VmHWM, crb probe) ≤ available memory</b> and <b>est. ingest (pack pages ÷ measured pages/min) ≤ " + lim + " min</b>." :
-        "<b>checkpoint weight bytes ≤ available memory</b> (necessary condition; activations not counted).") +
+      "<b>peak RSS ≤ the board profile's available memory</b> and <b>est. ingest (pack pages ÷ pages/min) ≤ " + lim + " min</b>." +
       " Hosted components (API LLMs) are hardware-independent ⇒ always admissible. E2E rows include their retriever.</p>" +
-      "<p>" + esc(PR.reason || "") + (PR.used && PR.time ? " (" + esc(PR.time) + ")" : "") + "</p>");
+      "<p>Constants (crb/hardware.py): peak RSS and pages/min per model measured once on " + esc(PF.measured_on || "a Pi 4") +
+      "; throughput " + esc(PF.throughput_from || "") + ". Models too big for that Pi: weights vs memory, and slower than a smaller same-mode model that already misses the limit. Profiles: " +
+      esc(PFS.map(function (p) { return p.label.replace("Raspberry ", "") + " " + group(p.available_mb) + " MB"; }).join(" · ")) + ".</p>");
     var names = keys(RT), fit = names.filter(function (n) { return RT[n].fits; }).length;
-    $("retrtitle").textContent = "Published retrievers on this host (" + fit + "/" + names.length + " fit)";
+    $("retrtitle").textContent = "Published retrievers on " + (PF.label || "this host") + " (" + fit + "/" + names.length + " fit)";
     names.sort(function (a, b) { return (RT[b].fits ? 1 : 0) - (RT[a].fits ? 1 : 0) || RT[a].weight_mb - RT[b].weight_mb; });
-    var t = '<table class="mt"><thead><tr><th>Retriever</th><th class="r">Params</th>' + (PR.used ? "" : "<th>dtype</th>") + '<th class="r">Weights MB</th>' + (PR.used ? '<th class="r" title="peak RSS measured by crb probe">VmHWM MB</th><th class="r">pages/min</th>' : "") + '<th class="r">Fits</th></tr></thead><tbody>';
+    var t = '<table class="mt"><thead><tr><th>Retriever</th><th class="r">Params</th>' + "" + '<th class="r" title="checkpoint weights, MB">Weights</th>' + '<th class="r" title="peak RSS measured on a Pi 4, MB">Peak</th><th class="r" title="pages per minute on a Pi 4">pg/min</th>' + '<th class="r">Fits</th></tr></thead><tbody>';
     names.forEach(function (n) {
       var r = RT[n];
-      t += '<tr class="' + (r.fits ? "" : "no") + '" title="' + esc(r.basis + ": " + r.reason) + '"><td>' + esc(n) + '</td><td class="r">' + fmtP(r.params_m) + "</td>" + (PR.used ? "" : "<td>" + esc(r.dtype || "–") + "</td>") + '<td class="r">' + group(r.weight_mb) + "</td>" +
-        (PR.used ? '<td class="r">' + (isNum(r.vmhwm_mb) ? group(r.vmhwm_mb) : "–") + '</td><td class="r">' + (isNum(r.pages_per_min) ? (r.pages_per_min < 1 ? r.pages_per_min.toFixed(2) : f1(r.pages_per_min)) : "–") + "</td>" : "") +
+      t += '<tr class="' + (r.fits ? "" : "no") + '" title="' + esc(r.basis + ": " + r.reason) + '"><td>' + esc(n) + '</td><td class="r">' + fmtP(r.params_m) + "</td>" + "" + '<td class="r">' + group(r.weight_mb) + "</td>" +
+        '<td class="r">' + (isNum(r.vmhwm_mb) ? group(r.vmhwm_mb) : "–") + '</td><td class="r">' + (isNum(r.pages_per_min) ? (r.pages_per_min < 1 ? r.pages_per_min.toFixed(2) : f1(r.pages_per_min)) : "–") + "</td>" +
         '<td class="r">' + (r.fits ? "✓" : r.fits === false ? "✗" : "?") + "</td></tr>";
     });
     html($("retrtab"), t + "</tbody></table>");

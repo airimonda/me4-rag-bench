@@ -133,12 +133,21 @@ The four flags: under-voltage now, frequency capped now, throttled now, soft tem
 
 ## Resources and comparability
 
-Everything about the machine is read on the host during the run; nothing is assumed per board.
+The run reads the board model and MemTotal from the Pi and picks one fixed **board profile** (`crb/hardware.py`). The rule uses only that profile's constants, so every student with the same board and RAM is compared with the same published rows.
 
-- **Available memory** = minimum MemAvailable over the run + maximum adapter RSS (health.csv). The adapter's own memory is memory your system could give to any retriever. Swap is not counted. Fallback: MemAvailable at preflight.
+| Profile | Memory available to the system |
+|---|---|
+| Raspberry Pi 4, 4 GB | 3,307 MB |
+| Raspberry Pi 4, 8 GB | 7,403 MB |
+| Raspberry Pi 5, 4 GB | 3,307 MB |
+| Raspberry Pi 5, 8 GB | 7,403 MB |
+| Raspberry Pi 5, 16 GB | 15,595 MB |
+
+- **Memory per profile** = nominal RAM − 301 MB (firmware/GPU reservation) − 488 MB (Raspberry Pi OS at idle), both measured on a Pi 4, 4 GB. The RAM tier is the one nearest to the run's MemTotal.
 - **Model side** (`crb/models.py`): exact parameter counts and checkpoint weight bytes of the 21 published retrievers, from the Hugging Face checkpoints (safetensors metadata and file sizes; LoRA models = base + adapter).
-- **Rule without a probe:** a retriever fits ⇔ weight bytes ≤ available memory. Necessary condition: if the weights do not fit, the model cannot load; activations are not counted, so this never wrongly excludes.
-- **Rule with `crb probe`** (`$CRB_DATA/probe.json`, copied into the run as `probe.json`, used only if board model and MemTotal match the run): a retriever fits ⇔ its measured peak RSS (VmHWM) ≤ available memory and its estimated full-pack ingest (pack pages ÷ measured pages/min) ≤ the harness ingest limit (60 min). A model that failed to load in the probe (OOM, crash) does not fit.
+- **Per-model constants** (`crb/hardware.py`): peak RSS (VmHWM) and pages per minute of the seven retrievers that load on a 4 GB Pi, measured once on a Raspberry Pi 4, 4 GB (2026-12-02; 16 pages of vidore_v3_hr, float32 except Qwen3-0.6B in bf16). Peak memory depends on the model, not the board. Pi 5 profiles reuse the Pi 4 throughput, which is conservative: a Pi 5 can be denied a model it might ingest in time, never credited with one it cannot.
+- **Rule:** a measured retriever fits ⇔ peak RSS ≤ the profile's memory and estimated full-pack ingest (pack pages ÷ pages/min) ≤ the harness ingest limit (60 min). An unmeasured retriever (too big for the 4 GB Pi) needs its checkpoint weights ≤ the profile's memory, and is counted as too slow when a smaller measured model of the same input mode already misses the ingest limit.
+- **Result on every profile today:** BM25S and Mxbai Edge 32M fit. GTE-ModernColBERT needs ≈ 123 min for vidore_v3_hr at the Pi 4 rate; everything larger is slower.
 - **Comparable rows:** L1 = retrievers that fit. L3 = pipelines whose retriever(s) fit (Table 3 rows use ColEmbed-3B-v2 and/or Jina-v4). L2 and L4 depend on the LLM only; when your answers go through a hosted LLM (seen by the token proxy) every published row is admissible, since those LLMs were hosted too.
 - **Latency split:** for each timed answer, LLM wait = union of the time spans of its proxy calls (matched on axis and question id; concurrent calls counted once); local = total − LLM wait. Calls that bypass the proxy count as local.
 

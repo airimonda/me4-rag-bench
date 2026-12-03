@@ -47,12 +47,11 @@ def render(results: dict) -> str:
     out.append("")
 
     out.append("## Results vs comparable published systems")
-    mem = res.get("memory") or {}
-    if mem.get("available_mb"):
-        pr = res.get("probe") or {}
-        out.append(f"Comparable = every on-device component fits this machine: {mem['available_mb']:,.0f} MB available "
-                   f"({'crb probe measurements' if pr.get('used') else 'checkpoint weights vs available memory'}). "
-                   "Hosted LLMs always admissible. Ties = published value inside your 95% CI.")
+    prof = res.get("profile") or {}
+    if prof.get("available_mb"):
+        out.append(f"Comparable = every on-device component fits the board profile {prof['label']} "
+                   f"({prof['available_mb']:,} MB available; peak RSS and ingest ≤ {res.get('ingest_limit_min', 60):.0f} min "
+                   "from crb.hardware constants). Hosted LLMs always admissible. Ties = published value inside your 95% CI.")
         out.append("")
     out += ["| Test | Metric | You | Rank (comparable) | Within CI | All published |", "|---|---|---|---|---|---|"]
     for layer, title, field, unit in LAYERS:
@@ -103,17 +102,19 @@ def render(results: dict) -> str:
 
 def _machine(r: dict) -> list[str]:
     out: list[str] = []
-    ma, mem, pr = r.get("machine") or {}, r.get("memory") or {}, r.get("probe") or {}
+    ma, mem, prof = r.get("machine") or {}, r.get("memory") or {}, r.get("profile") or {}
     if ma.get("model"):
         out.append(f"- Host: {ma['model']}, {ma.get('cpus') or '?'} cores, MemTotal {_f(ma.get('mem_total_mb'), 0)} MB.")
+    if prof.get("label"):
+        out.append(f"- Board profile: {prof['label']}, {prof['available_mb']:,} MB available for the system (constant); "
+                   f"throughput: {prof.get('throughput_from')}.")
     if mem.get("available_mb"):
-        out.append(f"- Available for the system: {mem['available_mb']:,.0f} MB "
-                   f"(min MemAvailable {_f(mem.get('mem_avail_min_mb'), 0)} + adapter RSS max {_f(mem.get('adapter_rss_max_mb'), 0)}).")
+        out.append(f"- Measured during the run: min MemAvailable {_f(mem.get('mem_avail_min_mb'), 0)} MB, "
+                   f"adapter RSS max {_f(mem.get('adapter_rss_max_mb'), 0)} MB.")
     retr = r.get("retrievers") or {}
     if retr:
         fit = [n for n, v in retr.items() if v.get("fits")]
-        out.append(f"- Published retrievers that fit: {len(fit)} of {len(retr)} ({', '.join(fit)}); basis: "
-                   + ("crb probe" if pr.get("used") else f"weights only ({pr.get('reason') or 'no probe'})") + ".")
+        out.append(f"- Published retrievers that fit: {len(fit)} of {len(retr)} ({', '.join(fit)}).")
     return out
 
 

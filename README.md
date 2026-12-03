@@ -4,7 +4,7 @@
 
 Each run reports four layers of answer quality, latency measured on the device (split into local compute and LLM wait), token cost, and device health (temperature, throttling, power, CPU and memory) sampled once per second.
 
-Results are ranked only against published systems that are **comparable to the host**: every component a published system would run on the device must fit that device, measured on it at run time (available memory from `/proc/meminfo`, exact checkpoint sizes, and with `crb probe` measured peak RSS and ingest throughput). Nothing is assumed per board, so the same rule works on any Raspberry Pi and any RAM size. Ties are published values inside the run's 95% confidence interval; there is no median reference. Rows that are not comparable are still listed, with the reason.
+Results are ranked only against published systems that are **comparable to the host**: every component a published system would run on the device must fit the run's **board profile** (Raspberry Pi 4 with 4 or 8 GB, Raspberry Pi 5 with 4, 8 or 16 GB). Each profile is a fixed set of constants: memory available to the system, plus peak memory and encode speed per published retriever measured once on a Pi 4 (see [docs/METHOD.md](docs/METHOD.md#resources-and-comparability)). The same board and RAM always get the same comparable rows. Ties are published values inside the run's 95% confidence interval; there is no median reference. Rows that are not comparable are still listed, with the reason.
 
 > **Required before use:** your system must be wrapped in an *adapter*, a small HTTP server on the Pi that exposes four endpoints. The benchmark cannot run without it. See [Before you start](#before-you-start-an-adapter-is-required).
 
@@ -14,7 +14,7 @@ Results are ranked only against published systems that are **comparable to the h
 - **Comparable with the literature.** Datasets, metrics and judges follow ViDoRe V3 and CRAG, so scores can be read against the published tables.
 - **Layered diagnosis.** Retrieval, generation with the correct pages, and the full pipeline are scored separately, and every question is attributed to the layer that failed.
 - **Measured on the device.** Latency, ingest time and resource use are recorded on the Pi itself; token use is counted by a local proxy rather than self-reported. Each answer's time is split into local compute and LLM wait.
-- **Hardware-aware comparison.** The published rows a run is ranked against are chosen per machine from measured memory (and, with `crb probe`, measured peak RSS and pages/min), so a 2 GB Pi 4 and an 8 GB Pi 5 are each compared with what they can actually run.
+- **Hardware-aware comparison.** The published rows a run is ranked against are chosen from the board profile (Pi 4 or Pi 5, RAM size): a retriever counts only if its peak memory fits and it could ingest a pack within the 60-minute limit on that board.
 - **Plug and play.** One install script, an interactive wizard, pre-flight checks, resumable runs and a self-contained HTML report.
 
 ## Before you start: an adapter is required
@@ -179,7 +179,6 @@ Use `tmux` for long runs so that a dropped SSH session does not stop the run. Th
 | `crb score RUN_DIR` | Re-judge and re-score a run (cached judgments are reused at no cost) |
 | `crb report RUN_DIR` | Rebuild `report.html` and `summary.md` from `results.json` |
 | `crb serve` | Serve the runs folder read-only over HTTP |
-| `crb probe` | Measure, on this Pi, peak memory (VmHWM) and pages/min of each published retriever whose weights fit; writes `$CRB_DATA/probe.json`, which later runs use for the comparability rule. Optional extra: `pip install -e '.[probe]'`. Downloads the models, uses no LLM tokens |
 | `crb fetch --dev` | Build a tiny offline dataset for development |
 
 ## Evaluation
@@ -197,7 +196,7 @@ Use `tmux` for long runs so that a dropped SSH session does not stop the run. Th
 ### Report layout
 
 1. **Latency breakdown:** local compute vs LLM wait per answer, TTFT, ingest, retrieval, TCP connect time to the LLM provider.
-2. **Hardware profile and comparability rule:** host board, cores, MemTotal, memory available to the system, and every published retriever with exact params, dtype, weight size and whether it fits this host.
+2. **Hardware profile and comparability rule:** host board, cores, MemTotal, the board profile, and every published retriever with exact params, weight size, peak memory, pages/min and whether it fits the profile.
 3. **Results vs comparable published systems:** per test, rank among comparable rows, rows inside the 95% CI, gap to the best comparable row, and rank in the full table; excluded rows listed with the reason.
 4. **Pi health**, 5. **Failure diagnosis**, 6. **Cost**, 7. **Worst answers**, 8. **Files**.
 
@@ -224,7 +223,6 @@ See [datasets/LICENSES.md](datasets/LICENSES.md). CRAG data may be used for non-
 | `judgments.jsonl` | Judge decisions |
 | `health.csv` | Device samples, one per second |
 | `proxy.jsonl` | Model calls with tokens and cost |
-| `probe.json` | Copy of this machine's `crb probe` results, if any |
 | `run.log` | Run log |
 
 ## Runtime and token spend
