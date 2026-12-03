@@ -9,8 +9,8 @@ Raw scores and ranks are never changed here. This module adds context:
 * footprint - memory and CPU the adapter used, against what the machine has.
 * models    - which remote models the system called, so the reader can compare them with the LLMs in
   the published rows.
-* retrievers - per published retriever: fits this machine or not, measured on the host (crb probe
-  peak RSS and throughput when available, else checkpoint weight bytes vs available memory).
+* retrievers - per published retriever: fits this board or not, from the board profile constants
+  (crb.hardware: peak RSS and throughput measured once per model, memory per board and RAM size).
 * comparable - per layer, which published rows are comparable to this run, and why not the others.
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from .. import literature, models
+from .. import hardware, literature, models
 from ..config import INGEST_TIMEOUT as INGEST_LIMIT_S
 from .stats import percentile
 
@@ -146,95 +146,64 @@ def available_memory(session: Mapping[str, Any], health: Mapping[str, Any]) -> d
     return {"available_mb": None, "mem_avail_min_mb": None, "adapter_rss_max_mb": None, "source": None}
 
 
-def read_probe(run_dir: Path) -> dict:
-    """probe.json saved with the run (copied at run start), else $CRB_DATA/probe.json."""
-    for p in (Path(run_dir) / models.PROBE_FILE, _data_probe()):
-        if p is None:
-            continue
-        try:
-            v = json.loads(Path(p).read_text(encoding="utf-8"))
-            if isinstance(v, dict) and isinstance(v.get("models"), dict):
-                v["_path"] = str(p)
-                return v
-        except (OSError, ValueError):
-            continue
-    return {}
-
-
-def _data_probe() -> Path | None:
-    try:
-        from ..data import packs
-        return packs.data_dir() / models.PROBE_FILE
-    except Exception:  # noqa: BLE001
-        return None
-
-
-def probe_matches(probe: Mapping[str, Any], session: Mapping[str, Any]) -> tuple[bool, str]:
-    """A probe counts only if it was measured on the same kind of machine as the run."""
-    if not probe:
-        return False, "no probe.json: run `crb probe` on this Pi for measured peak memory and throughput"
-    host = probe.get("host") or {}
-    pi = session.get("pi") if isinstance(session.get("pi"), Mapping) else {}
-    if host.get("model") and pi.get("model") and host["model"] != pi["model"]:
-        return False, f"probe.json was measured on {host['model']}, this run is on {pi['model']}"
-    a, b = _num(host.get("mem_total_mb")), _num(pi.get("mem_total_mb"))
-    if a and b and abs(a - b) / b > 0.02:
-        return False, f"probe.json MemTotal {a:.0f} MB differs from this run's {b:.0f} MB"
-    return True, "measured with crb probe on this machine"
-
-
 def _pack_pages(session: Mapping[str, Any], pack: str) -> float | None:
     v = (session.get("ingest") or {}).get(pack) if isinstance(session.get("ingest"), Mapping) else None
-    return _num((v or {}).get("pages")) if isinstance(v, Mapping) else None
+    got = _num((v or {}).get("pages")) if isinstance(v, Mapping) else None
+    return got or hardware.PACK_PAGES.get(pack)
 
 
-def admit_retrievers(session: Mapping[str, Any], mem: Mapping[str, Any], probe: Mapping[str, Any],
-                     packs: Sequence[str]) -> dict:
-    """Per published retriever: does it fit this machine, and on what basis.
+def admit_retrievers(session: Mapping[str, Any], prof: Mapping[str, Any], packs: Sequence[str]) -> dict:
+    """Per published retriever: does it fit this board profile (crb.hardware), and why.
 
-    With a matching probe and a measured row: fits <=> VmHWM <= available memory and the
-    estimated full-pack ingest (pages / measured pages per minute) <= the harness ingest limit.
-    A probe row that failed to load (OOM, crash) counts as not fitting. Otherwise: fits <=>
-    checkpoint weight bytes <= available memory (necessary condition, nothing assumed).
+    Measured model: fits <=> peak RSS <= the profile's available memory and the estimated full-pack
+    ingest (pages / pages per minute) <= the harness ingest limit. Not measured (too big for the 4 GB
+    Pi it was measured on): checkpoint weights must fit the profile's memory, and a model with more
+    parameters than a measured same-mode model that already misses the ingest limit misses it too.
     """
-    avail = _num(mem.get("available_mb"))
-    use_probe, _ = probe_matches(probe, session)
-    pm = (probe.get("models") or {}) if use_probe else {}
+    avail = _num(prof.get("available_mb"))
     limit_min = INGEST_LIMIT_S / 60.0
+    packs = list(packs) or list(hardware.PACK_PAGES)
     out: dict[str, dict] = {}
+
+    def ingest(ppm: float) -> tuple[dict, list[str]]:
+        est, slow = {}, []
+        for p in packs:
+            pages = _pack_pages(session, p)
+            if pages and ppm:
+                est[p] = round(pages / ppm, 1)
+                if est[p] > limit_min:
+                    slow.append(f"{p} ingest ≈ {est[p]:,.0f} min > {limit_min:.0f} min")
+        return est, slow
+
     for name, f in models.RETRIEVERS.items():
         w_mb = f["weight_bytes"] / 1e6
         row = {"params_m": round(f["params"] / 1e6, 1), "weight_mb": round(w_mb, 1), "dtype": f.get("dtype"),
-               "basis": "weights", "vmhwm_mb": None, "pages_per_min": None, "ingest_min": {}, "fits": None, "reason": ""}
-        m = pm.get(name) or {}
-        st = m.get("status")
+               "basis": "profile", "vmhwm_mb": None, "pages_per_min": None, "ingest_min": {}, "fits": None,
+               "reason": ""}
+        m = hardware.MEASURED.get(name)
         if f["mode"] == "none":
             row.update(fits=True, basis="no model", reason="no model weights")
-        elif st == "ok" and _num(m.get("vmhwm_mb")) is not None:
-            row["basis"] = "probe"
-            row["vmhwm_mb"], row["pages_per_min"] = _num(m["vmhwm_mb"]), _num(m.get("pages_per_min"))
-            ok_mem = avail is not None and row["vmhwm_mb"] <= avail
-            slow = []
-            for p in packs:
-                pages = _pack_pages(session, p)
-                if pages and row["pages_per_min"]:
-                    est = pages / row["pages_per_min"]
-                    row["ingest_min"][p] = round(est, 1)
-                    if est > limit_min:
-                        slow.append(f"{p} ingest ≈ {est:.0f} min > {limit_min:.0f} min")
+        elif m:
+            row["vmhwm_mb"], row["pages_per_min"] = m["vmhwm_mb"], m["pages_per_min"]
+            row["ingest_min"], slow = ingest(m["pages_per_min"])
+            ok_mem = avail is not None and m["vmhwm_mb"] <= avail
             row["fits"] = bool(ok_mem and not slow)
-            row["reason"] = ("; ".join(slow) if ok_mem and slow else
-                             f"peak RSS {row['vmhwm_mb']:,.0f} MB > {avail:,.0f} MB available" if not ok_mem and avail else
-                             "measured peak RSS and ingest time within limits")
-        elif st in ("error", "too_big"):
-            row.update(basis="probe", fits=False,
-                       reason=f"failed on this machine in crb probe: {m.get('error') or st}")
-        elif avail is None:
-            row["reason"] = "available memory not measured"
+            row["reason"] = (f"peak RSS {m['vmhwm_mb']:,} MB > {avail:,.0f} MB available" if not ok_mem else
+                             "; ".join(slow) if slow else "peak RSS and ingest time within limits")
+            if m.get("note"):
+                row["reason"] += f" ({m['note']})"
+        elif avail is not None and w_mb > avail:
+            row.update(fits=False, reason=f"weights {w_mb:,.0f} MB > {avail:,.0f} MB available")
         else:
-            row["fits"] = w_mb <= avail
-            row["reason"] = (f"weights {w_mb:,.0f} MB ≤ {avail:,.0f} MB available" if row["fits"] else
-                             f"weights {w_mb:,.0f} MB > {avail:,.0f} MB available")
+            ref = [(n, hardware.MEASURED[n]) for n, g in models.RETRIEVERS.items()
+                   if n in hardware.MEASURED and g["mode"] == f["mode"] and g["params"] <= f["params"]
+                   and ingest(hardware.MEASURED[n]["pages_per_min"])[1]]
+            if ref:
+                n, r = max(ref, key=lambda x: models.RETRIEVERS[x[0]]["params"])
+                row.update(fits=False, reason=f"not measured; larger than {n} ({r['pages_per_min']:g} pages/min), "
+                                              "which already misses the ingest limit")
+            else:
+                row["reason"] = "not measured"
         out[name] = row
     return out
 
@@ -267,19 +236,17 @@ def comparable_sets(retr: Mapping[str, dict], llm_hosted: bool | None) -> dict:
 
 def summarize(session: Mapping[str, Any], answers: Sequence[Mapping[str, Any]],
               proxy_rows: Sequence[Mapping[str, Any]], metrics: Mapping[str, Any],
-              override: Mapping[str, Any] | None = None, probe: Mapping[str, Any] | None = None) -> dict:
+              override: Mapping[str, Any] | None = None) -> dict:
     health = metrics.get("health") or {}
     mach = machine(session, health)
     mem = available_memory(session, health)
-    probe = probe or {}
-    used, why = probe_matches(probe, session)
+    prof = hardware.board_of(session)
     packs = sorted((metrics.get("retrieval") or {}).keys()) or sorted((session.get("ingest") or {}).keys())
-    retr = admit_retrievers(session, mem, probe, packs)
+    retr = admit_retrievers(session, prof, packs)
     mods = models_used(proxy_rows)
     hosted = any(m["used_for"] == "answer" for m in mods) or None
     return {"machine": mach, "memory": mem, "declared": declared(session, override),
-            "probe": {"used": used, "reason": why, "time": probe.get("time") if probe else None,
-                      "host": probe.get("host") if probe else None},
+            "profile": prof, "profiles": hardware.all_profiles(),
             "time_split": time_split(answers, proxy_rows),
             "footprint": footprint(mach, health, metrics.get("latency") or {}),
             "models": mods, "llm_hosted": hosted, "retrievers": retr,
@@ -316,4 +283,4 @@ def from_run_dir(run_dir: Path, session: Mapping[str, Any], metrics: Mapping[str
     for a in read_jsonl(Path(run_dir) / "answers.jsonl"):
         answers[(a.get("axis"), a.get("qid"))] = a  # last line per question wins, as in results.build
     return summarize(session, list(answers.values()), read_jsonl(Path(run_dir) / "proxy.jsonl"), metrics,
-                     read_override(run_dir), read_probe(run_dir))
+                     read_override(run_dir))

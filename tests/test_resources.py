@@ -1,4 +1,5 @@
 """metrics.resources: time split, size class, declared overrides."""
+from crb import hardware
 from crb.score import resources as R
 
 
@@ -26,50 +27,49 @@ def test_time_split_without_proxy_is_unmeasured():
     assert ts["measured"] is False
 
 
-def _sess(mem_total=3796, probe_host=None):
-    return {"pi": {"model": "Raspberry Pi 4 Model B Rev 1.1", "mem_total_mb": mem_total},
-            "ingest": {"vidore_v3_hr": {"pages": 1110}}}
+def _sess(model="Raspberry Pi 4 Model B Rev 1.1", mem_total=3796):
+    return {"pi": {"model": model, "mem_total_mb": mem_total}, "ingest": {"vidore_v3_hr": {"pages": 1110}}}
 
 
-def test_weights_rule_uses_measured_memory_only():
-    mem = R.available_memory({}, {"mem_avail_min_mb": 2790.9, "adapter_rss_max_mb": 334.7})
-    assert mem["available_mb"] == 3125.6 and mem["source"] == "run"
-    retr = R.admit_retrievers(_sess(), mem, {}, ["vidore_v3_hr"])
-    fit = {n for n, v in retr.items() if v["fits"]}
-    assert fit == {"BM25S", "Mxbai Edge 32M", "GTE-ModernColBERT", "LFM2-350M", "BGE-M3", "Qwen3-0.6B",
-                   "ColSmol-256M", "ColModernVBERT"}
-    assert retr["ColEmbed-1B"]["fits"] is False and "4,834 MB" in retr["ColEmbed-1B"]["reason"]
-    small = R.admit_retrievers(_sess(), {"available_mb": 1000.0}, {}, [])
-    assert not small["LFM2-350M"]["fits"] and small["GTE-ModernColBERT"]["fits"]
-    unknown = R.admit_retrievers(_sess(), {"available_mb": None}, {}, [])
-    assert unknown["LFM2-350M"]["fits"] is None
+def test_board_profiles_are_constants():
+    p4 = hardware.board_of(_sess())
+    assert (p4["board"], p4["ram_gb"], p4["available_mb"]) == ("Pi 4", 4, 3307)
+    assert hardware.board_of(_sess(mem_total=7810))["ram_gb"] == 8
+    p5 = hardware.board_of(_sess("Raspberry Pi 5 Model B Rev 1.0", 16200))
+    assert (p5["board"], p5["ram_gb"], p5["available_mb"]) == ("Pi 5", 16, 15595)
+    assert "Pi 4 rates" in p5["throughput_from"]
+    assert hardware.board_of(_sess(mem_total=None))["ram_gb"] == 4      # missing MemTotal: smallest tier
+    assert [p["label"] for p in hardware.all_profiles()] == [
+        "Raspberry Pi 4, 4 GB", "Raspberry Pi 4, 8 GB", "Raspberry Pi 5, 4 GB", "Raspberry Pi 5, 8 GB", "Raspberry Pi 5, 16 GB"]
 
 
-def test_probe_rule_memory_and_ingest_time():
-    probe = {"host": {"model": "Raspberry Pi 4 Model B Rev 1.1", "mem_total_mb": 3796},
-             "models": {"LFM2-350M": {"status": "ok", "vmhwm_mb": 2000, "pages_per_min": 10},     # 111 min ingest
-                        "BGE-M3": {"status": "ok", "vmhwm_mb": 3500, "pages_per_min": 100},       # peak > available
-                        "Mxbai Edge 32M": {"status": "ok", "vmhwm_mb": 600, "pages_per_min": 300},
-                        "Qwen3-0.6B": {"status": "error", "error": "killed (OOM)"}}}
-    retr = R.admit_retrievers(_sess(), {"available_mb": 3126.0}, probe, ["vidore_v3_hr"])
-    assert retr["Mxbai Edge 32M"]["fits"] and retr["Mxbai Edge 32M"]["basis"] == "probe"
-    assert not retr["LFM2-350M"]["fits"] and "ingest" in retr["LFM2-350M"]["reason"]
-    assert not retr["BGE-M3"]["fits"] and "peak RSS" in retr["BGE-M3"]["reason"]
-    assert not retr["Qwen3-0.6B"]["fits"] and "OOM" in retr["Qwen3-0.6B"]["reason"]
-    assert retr["GTE-ModernColBERT"]["basis"] == "weights"          # not probed: falls back
-    other = dict(probe, host={"model": "Raspberry Pi 5 Model B", "mem_total_mb": 8000})
-    assert R.probe_matches(other, _sess())[0] is False
+def test_rule_on_every_profile():
+    for prof in hardware.all_profiles():
+        retr = R.admit_retrievers(_sess(), prof, ["vidore_v3_hr", "vidore_v3_computer_science"])
+        assert {n for n, v in retr.items() if v["fits"]} == {"BM25S", "Mxbai Edge 32M"}, prof["label"]
+        assert all(v["fits"] is not None for v in retr.values())
+        assert "ingest" in retr["GTE-ModernColBERT"]["reason"]
+    small = R.admit_retrievers(_sess(), hardware.profile_for("Raspberry Pi 4 Model B", 3795), ["vidore_v3_hr"])
+    assert "weights 4,834 MB > 3,307 MB" in small["ColEmbed-1B"]["reason"]
+    big = R.admit_retrievers(_sess(), hardware.profile_for("Raspberry Pi 5 Model B", 16000), ["vidore_v3_hr"])
+    assert "larger than ColModernVBERT" in big["ColEmbed-1B"]["reason"]
+    assert "larger than Qwen3-0.6B" in big["Qwen3-8B"]["reason"]
+
+
+def test_rule_when_rates_allow():
+    fake = {"available_mb": 3307}
+    retr = R.admit_retrievers({"ingest": {}}, fake, ["vidore_v3_hr"])
+    assert retr["Mxbai Edge 32M"]["ingest_min"]["vidore_v3_hr"] == round(1110 / 58.3, 1)   # pack size fallback
+    tiny = R.admit_retrievers(_sess(), {"available_mb": 1000}, ["vidore_v3_hr"])
+    assert not tiny["GTE-ModernColBERT"]["fits"] and "peak RSS 1,085 MB" in tiny["GTE-ModernColBERT"]["reason"]
 
 
 def test_comparable_sets():
-    mem = {"available_mb": 3126.0}
-    retr = R.admit_retrievers(_sess(), mem, {}, [])
+    retr = R.admit_retrievers(_sess(), hardware.board_of(_sess()), ["vidore_v3_hr"])
     c = R.comparable_sets(retr, True)
-    assert len(c["retrieval"]["include"]) == 8 and len(c["retrieval"]["exclude"]) == 13
+    assert sorted(c["retrieval"]["include"]) == ["BM25S", "Mxbai Edge 32M"] and len(c["retrieval"]["exclude"]) == 19
     assert c["e2e"]["include"] == [] and len(c["e2e"]["exclude"]) == 8
     assert len(c["gold"]["include"]) == 3 and len(c["crag"]["include"]) == 8
-    big = R.comparable_sets(R.admit_retrievers(_sess(), {"available_mb": 20000.0}, {}, []), True)
-    assert len(big["e2e"]["include"]) == 8
 
 
 def test_override_beats_health(tmp_path):

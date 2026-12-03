@@ -81,11 +81,6 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--run", help="run folder on the Pi (default: the newest)")
     pl.add_argument("--wait", action="store_true", help="wait for the run that is going on now to finish first")
     _add_remote_flags(pl)
-
-    pr = sub.add_parser("probe", help="measure peak memory and speed of the published retrievers on this machine "
-                                      "(downloads them; writes probe.json)")
-    from . import probe
-    probe.add_arguments(pr)
     return p
 
 
@@ -247,9 +242,6 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "fetch":
             from crb.data import fetch
             return int(fetch.main(args) or 0)
-        if args.cmd == "probe":
-            from . import probe
-            return probe.main(args)
         if args.cmd == "serve":
             from . import serve
             return serve.serve(args.run_dir, args.port)
