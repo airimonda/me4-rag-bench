@@ -14,7 +14,7 @@ Results are ranked only against published systems that are **comparable to the h
 - **Comparable with the literature.** Datasets, metrics and judges follow ViDoRe V3 and CRAG, so scores can be read against the published tables.
 - **Layered diagnosis.** Retrieval, generation with the correct pages, and the full pipeline are scored separately, and every question is attributed to the layer that failed.
 - **Measured on the device.** Latency, ingest time and resource use are recorded on the Pi itself; token use is counted by a local proxy rather than self-reported. Each answer's time is split into local compute and LLM wait.
-- **Hardware-aware comparison.** The published rows a run is ranked against are chosen from the board profile (Pi 4 or Pi 5, RAM size): a retriever counts only if its peak memory fits and it could ingest a pack within the 60-minute limit on that board.
+- **Hardware-aware comparison.** The published rows a run is ranked against are chosen from the board profile (Pi 4 or Pi 5, RAM size): a retriever counts if its peak memory fits that board; the time it would take to index a pack there is shown next to it as a cost. Rows that cannot run on the board stay on the charts, faded, with the reason.
 - **Plug and play.** One install script, an interactive wizard, pre-flight checks, resumable runs and a self-contained HTML report.
 
 ## Before you start: an adapter is required

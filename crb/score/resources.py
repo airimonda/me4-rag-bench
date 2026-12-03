@@ -9,8 +9,8 @@ Raw scores and ranks are never changed here. This module adds context:
 * footprint - memory and CPU the adapter used, against what the machine has.
 * models    - which remote models the system called, so the reader can compare them with the LLMs in
   the published rows.
-* retrievers - per published retriever: fits this board or not, from the board profile constants
-  (crb.hardware: peak RSS and throughput measured once per model, memory per board and RAM size).
+* retrievers - per published retriever: fits this board's memory or not (comparability), and the
+  ingest time it would cost here (reported, not a condition); constants from crb.hardware.
 * comparable - per layer, which published rows are comparable to this run, and why not the others.
 """
 from __future__ import annotations
@@ -152,58 +152,68 @@ def _pack_pages(session: Mapping[str, Any], pack: str) -> float | None:
     return got or hardware.PACK_PAGES.get(pack)
 
 
-def admit_retrievers(session: Mapping[str, Any], prof: Mapping[str, Any], packs: Sequence[str]) -> dict:
-    """Per published retriever: does it fit this board profile (crb.hardware), and why.
+def _gb(mb: float) -> str:
+    return f"{mb / 1000:.1f} GB"
 
-    Measured model: fits <=> peak RSS <= the profile's available memory and the estimated full-pack
-    ingest (pages / pages per minute) <= the harness ingest limit. Not measured (too big for the 4 GB
-    Pi it was measured on): checkpoint weights must fit the profile's memory, and a model with more
-    parameters than a measured same-mode model that already misses the ingest limit misses it too.
+
+def _hours(minutes: float) -> str:
+    return f"{minutes:,.0f} min" if minutes < 90 else f"{minutes / 60:,.0f} h" if minutes < 48 * 60 else f"{minutes / 1440:,.0f} days"
+
+
+def admit_retrievers(session: Mapping[str, Any], prof: Mapping[str, Any], packs: Sequence[str]) -> dict:
+    """Per published retriever: does it fit this board profile (crb.hardware), and what ingest would cost.
+
+    Comparable <=> the model fits the profile's memory: measured peak RSS (models measured on the Pi 4),
+    else checkpoint weights (larger models, not measured; peak is a little above the weights). Ingest
+    time is a reported cost, not a condition: pack pages / measured pages per minute; for unmeasured
+    models a lower bound from the largest smaller measured model of the same input mode.
     """
     avail = _num(prof.get("available_mb"))
-    limit_min = INGEST_LIMIT_S / 60.0
     packs = list(packs) or list(hardware.PACK_PAGES)
     out: dict[str, dict] = {}
 
-    def ingest(ppm: float) -> tuple[dict, list[str]]:
-        est, slow = {}, []
+    def ingest(ppm: float) -> dict:
+        est = {}
         for p in packs:
             pages = _pack_pages(session, p)
             if pages and ppm:
                 est[p] = round(pages / ppm, 1)
-                if est[p] > limit_min:
-                    slow.append(f"{p} ingest ≈ {est[p]:,.0f} min > {limit_min:.0f} min")
-        return est, slow
+        return est
 
     for name, f in models.RETRIEVERS.items():
         w_mb = f["weight_bytes"] / 1e6
         row = {"params_m": round(f["params"] / 1e6, 1), "weight_mb": round(w_mb, 1), "dtype": f.get("dtype"),
-               "basis": "profile", "vmhwm_mb": None, "pages_per_min": None, "ingest_min": {}, "fits": None,
-               "reason": ""}
+               "basis": "profile", "vmhwm_mb": None, "pages_per_min": None, "ingest_min": {}, "ingest_bound": False,
+               "fits": None, "reason": "", "short": "", "cost": ""}
         m = hardware.MEASURED.get(name)
         if f["mode"] == "none":
-            row.update(fits=True, basis="no model", reason="no model weights")
+            row.update(fits=True, basis="no model", reason="no model weights", cost="")
+        elif avail is None:
+            row["reason"] = "board memory unknown"
         elif m:
             row["vmhwm_mb"], row["pages_per_min"] = m["vmhwm_mb"], m["pages_per_min"]
-            row["ingest_min"], slow = ingest(m["pages_per_min"])
-            ok_mem = avail is not None and m["vmhwm_mb"] <= avail
-            row["fits"] = bool(ok_mem and not slow)
-            row["reason"] = (f"peak RSS {m['vmhwm_mb']:,} MB > {avail:,.0f} MB available" if not ok_mem else
-                             "; ".join(slow) if slow else "peak RSS and ingest time within limits")
-            if m.get("note"):
-                row["reason"] += f" ({m['note']})"
-        elif avail is not None and w_mb > avail:
-            row.update(fits=False, reason=f"weights {w_mb:,.0f} MB > {avail:,.0f} MB available")
+            row["ingest_min"] = ingest(m["pages_per_min"])
+            row["fits"] = m["vmhwm_mb"] <= avail
+            row["reason"] = (f"peak RSS {m['vmhwm_mb']:,} MB {'≤' if row['fits'] else '>'} {avail:,.0f} MB available"
+                             + (f" ({m['note']})" if m.get("note") else ""))
+            if not row["fits"]:
+                row["short"] = f"too big: needs {_gb(m['vmhwm_mb'])} RAM, {_gb(avail)} free here"
         else:
-            ref = [(n, hardware.MEASURED[n]) for n, g in models.RETRIEVERS.items()
-                   if n in hardware.MEASURED and g["mode"] == f["mode"] and g["params"] <= f["params"]
-                   and ingest(hardware.MEASURED[n]["pages_per_min"])[1]]
-            if ref:
-                n, r = max(ref, key=lambda x: models.RETRIEVERS[x[0]]["params"])
-                row.update(fits=False, reason=f"not measured; larger than {n} ({r['pages_per_min']:g} pages/min), "
-                                              "which already misses the ingest limit")
+            row["fits"] = w_mb <= avail
+            row["basis"] = "weights"
+            if row["fits"]:
+                row["reason"] = f"not measured; weights {w_mb:,.0f} MB ≤ {avail:,.0f} MB available (peak a little higher)"
+                ref = [n for n, g in models.RETRIEVERS.items()
+                       if n in hardware.MEASURED and g["mode"] == f["mode"] and g["params"] <= f["params"]]
+                if ref:
+                    n = max(ref, key=lambda x: models.RETRIEVERS[x]["params"])
+                    row["ingest_min"], row["ingest_bound"] = ingest(hardware.MEASURED[n]["pages_per_min"]), True
             else:
-                row["reason"] = "not measured"
+                row["reason"] = f"weights {w_mb:,.0f} MB > {avail:,.0f} MB available"
+                row["short"] = f"too big: needs {_gb(w_mb)}+ RAM, {_gb(avail)} free here"
+        if row["ingest_min"]:
+            worst = max(row["ingest_min"].values())
+            row["cost"] = ("fits · indexing here " + (">" if row["ingest_bound"] else "≈") + " " + _hours(worst))
         out[name] = row
     return out
 
@@ -215,14 +225,16 @@ def comparable_sets(retr: Mapping[str, dict], llm_hosted: bool | None) -> dict:
     inc, exc = [], []
     for n in rows:
         a = retr.get(n) or {}
-        (inc if a.get("fits") else exc).append(n if a.get("fits") else {"name": n, "reason": a.get("reason") or "unknown"})
+        (inc if a.get("fits") else exc).append(n if a.get("fits") else {"name": n, "reason": a.get("reason") or "unknown",
+                                                                      "short": a.get("short") or "does not fit this board"})
     out["retrieval"] = {"include": inc, "exclude": exc}
     inc, exc = [], []
     for r in literature.PUBLISHED["e2e"]["rows"]:
         bad = [x for x in r.get("retrievers") or [] if not (retr.get(x) or {}).get("fits")]
         if bad:
             exc.append({"name": r["name"], "reason": "retriever does not fit: " +
-                        "; ".join(f"{x} ({(retr.get(x) or {}).get('reason')})" for x in bad)})
+                        "; ".join(f"{x} ({(retr.get(x) or {}).get('reason')})" for x in bad),
+                        "short": "retriever " + bad[0] + " too big: " + ((retr.get(bad[0]) or {}).get("short") or "").replace("too big: ", "")})
         else:
             inc.append(r["name"])
     out["e2e"] = {"include": inc, "exclude": exc}

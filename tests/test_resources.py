@@ -43,23 +43,26 @@ def test_board_profiles_are_constants():
         "Raspberry Pi 4, 4 GB", "Raspberry Pi 4, 8 GB", "Raspberry Pi 5, 4 GB", "Raspberry Pi 5, 8 GB", "Raspberry Pi 5, 16 GB"]
 
 
-def test_rule_on_every_profile():
+def test_memory_rule_on_every_profile():
+    n_fit = {}
     for prof in hardware.all_profiles():
         retr = R.admit_retrievers(_sess(), prof, ["vidore_v3_hr", "vidore_v3_computer_science"])
-        assert {n for n, v in retr.items() if v["fits"]} == {"BM25S", "Mxbai Edge 32M"}, prof["label"]
         assert all(v["fits"] is not None for v in retr.values())
-        assert "ingest" in retr["GTE-ModernColBERT"]["reason"]
+        n_fit[prof["label"]] = sum(1 for v in retr.values() if v["fits"])
+    assert n_fit == {"Raspberry Pi 4, 4 GB": 8, "Raspberry Pi 4, 8 GB": 10, "Raspberry Pi 5, 4 GB": 8,
+                     "Raspberry Pi 5, 8 GB": 10, "Raspberry Pi 5, 16 GB": 19}
     small = R.admit_retrievers(_sess(), hardware.profile_for("Raspberry Pi 4 Model B", 3795), ["vidore_v3_hr"])
-    assert "weights 4,834 MB > 3,307 MB" in small["ColEmbed-1B"]["reason"]
+    assert small["GTE-ModernColBERT"]["fits"] and small["GTE-ModernColBERT"]["cost"] == "fits · indexing here ≈ 2 h"
+    assert small["ColEmbed-1B"]["short"] == "too big: needs 4.8 GB+ RAM, 3.3 GB free here"
     big = R.admit_retrievers(_sess(), hardware.profile_for("Raspberry Pi 5 Model B", 16000), ["vidore_v3_hr"])
-    assert "larger than ColModernVBERT" in big["ColEmbed-1B"]["reason"]
-    assert "larger than Qwen3-0.6B" in big["Qwen3-8B"]["reason"]
+    assert big["ColEmbed-3B-v2"]["fits"] and big["ColEmbed-3B-v2"]["ingest_bound"] and ">" in big["ColEmbed-3B-v2"]["cost"]
+    assert not big["ColNomic-7B"]["fits"]
 
 
-def test_rule_when_rates_allow():
-    fake = {"available_mb": 3307}
-    retr = R.admit_retrievers({"ingest": {}}, fake, ["vidore_v3_hr"])
+def test_ingest_is_a_cost_not_a_condition():
+    retr = R.admit_retrievers({"ingest": {}}, {"available_mb": 3307}, ["vidore_v3_hr"])
     assert retr["Mxbai Edge 32M"]["ingest_min"]["vidore_v3_hr"] == round(1110 / 58.3, 1)   # pack size fallback
+    assert retr["Qwen3-0.6B"]["fits"] and retr["Qwen3-0.6B"]["ingest_min"]["vidore_v3_hr"] > 10_000
     tiny = R.admit_retrievers(_sess(), {"available_mb": 1000}, ["vidore_v3_hr"])
     assert not tiny["GTE-ModernColBERT"]["fits"] and "peak RSS 1,085 MB" in tiny["GTE-ModernColBERT"]["reason"]
 
@@ -67,9 +70,12 @@ def test_rule_when_rates_allow():
 def test_comparable_sets():
     retr = R.admit_retrievers(_sess(), hardware.board_of(_sess()), ["vidore_v3_hr"])
     c = R.comparable_sets(retr, True)
-    assert sorted(c["retrieval"]["include"]) == ["BM25S", "Mxbai Edge 32M"] and len(c["retrieval"]["exclude"]) == 19
-    assert c["e2e"]["include"] == [] and len(c["e2e"]["exclude"]) == 8
+    assert len(c["retrieval"]["include"]) == 8 and len(c["retrieval"]["exclude"]) == 13
+    assert all(e["short"] for e in c["retrieval"]["exclude"])
+    assert c["e2e"]["include"] == [] and c["e2e"]["exclude"][0]["short"].startswith("retriever ")
     assert len(c["gold"]["include"]) == 3 and len(c["crag"]["include"]) == 8
+    big = R.comparable_sets(R.admit_retrievers(_sess(), hardware.profile_for("Raspberry Pi 5", 16000), []), True)
+    assert len(big["e2e"]["include"]) == 8
 
 
 def test_override_beats_health(tmp_path):
