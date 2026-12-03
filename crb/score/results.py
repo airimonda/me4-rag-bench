@@ -263,8 +263,11 @@ def build(run_dir: Path, judge: bool = True, mode: str = "official", judge_model
     judged_any = bool(jlines)
     if judge and fails:
         reasons = sorted({f.split(": ", 1)[-1] for f in fails})
-        notes.append(f"{len(fails)} judge call(s) failed and those answers are left out of the scores: "
-                     + "; ".join(reasons[:3]))
+        if any(J.OUT_OF_CREDITS in r for r in reasons):
+            notes.append(f"Judging stopped: {len(fails)} judgment(s) not made. " + J.OUT_OF_CREDITS)
+        else:
+            notes.append(f"{len(fails)} judge call(s) failed and those answers are left out of the scores: "
+                         + "; ".join(reasons[:3]) + ". Run `crb score RUN_DIR` again to retry only these.")
     if not judged_any:
         notes.append("Answers were not judged: layers 2 to 4 show \"not judged\". Run `crb score` with a judge key.")
 

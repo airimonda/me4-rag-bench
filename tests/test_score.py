@@ -32,6 +32,7 @@ class FakeJudge:
         self.requests: list[dict] = []
         self.auth: list[str] = []
         self.fail_first = fail_first
+        self.status_402 = False
         self.fence = fence
         self.cost = cost
         self._lock = threading.Lock()
@@ -47,6 +48,10 @@ class FakeJudge:
                     outer.requests.append(body)
                     outer.auth.append(self.headers.get("Authorization", ""))
                     n = len(outer.requests)
+                if outer.status_402:
+                    self.send_response(402)
+                    self.end_headers()
+                    return
                 if n <= outer.fail_first:
                     self.send_response(500 if n % 2 else 429)
                     self.end_headers()
@@ -369,7 +374,7 @@ def test_judge_retries_cache_and_request_shape(monkeypatch, tmp_path):
         assert len(fj.requests) == 3                      # two failures, then success
         body = fj.requests[-1]
         assert body["model"] == "openai/gpt-5.2" and body["reasoning"] == {"effort": "medium"}
-        assert body["temperature"] == 0 and body["usage"] == {"include": True}
+        assert body["temperature"] == 0 and body["usage"] == {"include": True} and body["max_tokens"] == J.MAX_TOKENS
         assert fj.auth[-1] == "Bearer secret-key-xyz"
         again = jd.vidore("hr-1", "Q?", "gold", "answer OK")
         assert again.cached and again.label == "Correct" and len(fj.requests) == 3
@@ -379,6 +384,22 @@ def test_judge_retries_cache_and_request_shape(monkeypatch, tmp_path):
         assert c.label == "accurate" and "reasoning" not in fj.requests[-1]
     finally:
         fj.stop()
+
+
+def test_out_of_credits_stops_judging_and_says_why(tmp_path, monkeypatch, fake_judge):
+    fake_judge.status_402 = True
+    jd = J.Judge()
+    v1 = jd.vidore("hr-1", "Q?", "gold", "answer")
+    v2 = jd.vidore("hr-2", "Q?", "gold", "answer")
+    assert v1.label is None and "402" in v1.error and "crb score" in v1.error
+    assert v2.error == v1.error and len(fake_judge.requests) == 1        # second call never sent
+    fake_judge.status_402 = False
+    assert J.Judge().vidore("hr-2", "Q?", "gold", "answer").label == "Correct"   # new run, topped up
+    fake_judge.status_402 = True
+    (tmp_path / "r").mkdir()
+    res = R.build(make_run(tmp_path / "r", monkeypatch), judge=True)
+    note = [n for n in res["notes"] if n.startswith("Judging stopped")]
+    assert note and "openrouter.ai/settings/credits" in note[0]
 
 
 def test_judge_without_key_fails_soft(monkeypatch, tmp_path):

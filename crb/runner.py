@@ -438,6 +438,9 @@ _MAIN_METRIC = {"retrieval": ("ndcg10", "nDCG@10"), "gold": ("acc", "accuracy"),
 def print_summary(results: dict, run_dir: Path) -> None:
     """Terminal summary: rank among comparable published rows per test, latency p90, cost, peak temperature."""
     m = results.get("metrics", {}) or {}
+    for n in results.get("notes") or []:   # judging problems first: they change what the numbers mean
+        if n.startswith("Judging stopped") or "judge call(s) failed" in n:
+            print("\n! " + n)
     print("\n=== Results ===")
     ranks = results.get("ranks", {}) or {}
     for key, r in ranks.items():
