@@ -50,8 +50,7 @@ def render(results: dict) -> str:
     prof = res.get("profile") or {}
     if prof.get("available_mb"):
         out.append(f"Comparable = every on-device component fits the board profile {prof['label']} "
-                   f"({prof['available_mb']:,} MB available; peak RSS and ingest ≤ {res.get('ingest_limit_min', 60):.0f} min "
-                   "from crb.hardware constants). Hosted LLMs always admissible. Ties = published value inside your 95% CI.")
+                   f"({prof['available_mb']:,} MB available; peak RSS from crb.hardware constants; ingest time reported as a cost). Hosted LLMs always admissible. Ties = published value inside your 95% CI.")
         out.append("")
     out += ["| Test | Metric | You | Rank (comparable) | Within CI | All published |", "|---|---|---|---|---|---|"]
     for layer, title, field, unit in LAYERS:

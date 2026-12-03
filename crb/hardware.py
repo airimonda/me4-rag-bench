@@ -10,14 +10,14 @@ Where the numbers come from
   (text: <page>.md capped at 512 tokens; image: <page>.png), one page per call, after one warm-up
   page; float32 except where noted. Peak memory depends on the model and the software, not on the
   board, so it is used for every profile.
-* Throughput was measured on a Pi 4 only. Pi 5 profiles use the Pi 4 rates: a Pi 5 is faster, so it
-  can only be denied models it might in fact ingest in time, never credited with models it cannot run.
+* Throughput was measured on a Pi 4 only. Pi 5 profiles use the Pi 4 rates, so the ingest times shown
+  for a Pi 5 are upper estimates (a Pi 5 is faster). Throughput never decides comparability.
 * Memory available to the system = nominal RAM - RESERVED_MB - OS_IDLE_MB, both measured on the Pi 4
   above (4096 MB nominal, MemTotal 3,795 MB; MemAvailable 3,307 MB at idle).
 * Models too big to load on the measured 4 GB Pi were not measured. On a larger board they are judged
-  by their checkpoint weights (crb.models) for memory, and for ingest time by the measured models of
-  the same input mode: a model with more parameters than a measured same-mode model that already
-  misses the ingest limit is counted as missing it too.
+  by their checkpoint weights (crb.models) for memory; their ingest time is shown as a lower bound,
+  from the largest smaller measured model of the same input mode.
+* Comparability is memory only. Ingest time on the board is reported next to each model as a cost.
 """
 from __future__ import annotations
 
@@ -61,7 +61,7 @@ def profile_for(board_model: str | None, mem_total_mb: float | None) -> dict:
     return {"board": board, "ram_gb": ram, "label": f"Raspberry {board}, {ram} GB",
             "available_mb": available_mb(ram), "matched": known,
             "throughput_from": "measured on this board type" if board == "Pi 4" else
-                               "Pi 4 rates (Pi 5 not measured; conservative)",
+                               "Pi 4 rates (Pi 5 not measured; its ingest times are upper estimates)",
             "measured_on": MEASURED_ON}
 
 

@@ -212,6 +212,8 @@ tr.no td { color: var(--faint); }
 .excl summary { cursor: pointer; color: var(--fg); font-weight: 600; }
 .excl ul { margin: 0.3rem 0 0; padding-left: 1.1rem; }
 .rankcard .take.good { color: var(--good-ink); }
+.sidenote { font-size: 12px; fill: var(--muted); }
+.sidenote.out { font-style: italic; }
 .allfit { font-size: 0.8rem; color: var(--muted); border-left: 3px solid var(--accent); padding-left: 0.5rem; }
 </style>
 
@@ -265,7 +267,7 @@ tr.no td { color: var(--faint); }
 </section>
 
 <section class="sec">
-  <div class="sec-head"><span class="n">3</span><h2>Results vs comparable published systems</h2><p>Plotted: published rows comparable to this host only; excluded rows listed per card with reason. <b>=</b>: published value ∈ your 95% bootstrap CI (not separable). No median reference. Scores unadjusted.</p></div>
+  <div class="sec-head"><span class="n">3</span><h2>Results vs comparable published systems</h2><p>Ranked against published rows whose on-device parts fit this board; rows that cannot run here stay on the chart, faded, with the reason. <b>=</b>: published value ∈ your 95% bootstrap CI (not separable). No median reference. Scores unadjusted.</p></div>
   <div class="verdict">
     <div class="summary" id="summary"></div>
     <div class="rows" id="rows"></div>
@@ -470,23 +472,28 @@ tr.no td { color: var(--faint); }
   /* ---------- ranked chart ---------- */
   function ranked(layerId, pack, v, ci, rk) {
     var rows = (PUB[layerId] && PUB[layerId].rows) || [], keep = CMP[layerId] && CMP[layerId].include, tied = (rk && rk.tied) || [];
+    var why = {}; ((CMP[layerId] && CMP[layerId].exclude) || []).forEach(function (e) { why[e.name] = e; });
     var items = [];
     rows.forEach(function (r) {
       if (!isNum(r[pack])) return;
-      if (keep && keep.indexOf(r.name) < 0) return;
+      var out = !!(keep && keep.indexOf(r.name) < 0), rt = layerId === "retrieval" ? RT[r.name] || {} : {};
       var lab = r.name + (layerId === "retrieval" ? " · " + fmtP(r.params_m) : "");
-      items.push({ name: lab, v: r[pack], visual: r.kind === "visual", note: r.note, tie: tied.indexOf(r.name) >= 0,
-        w: layerId === "retrieval" && isNum(r.weight_mb) ? r.weight_mb : null });
+      items.push({ name: lab, v: r[pack], visual: r.kind === "visual", note: r.note, tie: !out && tied.indexOf(r.name) >= 0,
+        w: layerId === "retrieval" && isNum(r.weight_mb) ? r.weight_mb : null, out: out,
+        side: out ? ((why[r.name] || {}).short || "does not fit this board") : (rt.cost || ""),
+        long: out ? (why[r.name] || {}).reason : rt.reason });
     });
     items.push({ name: "you", v: v, ci: ci, you: true });
     items.sort(function (p, q) { return (Math.round(q.v * 10) - Math.round(p.v * 10)) || (p.you ? -1 : q.you ? 1 : 0); });
     return items;
   }
   function drawRank(container, layerId, items, label) {
-    var wide = layerId === "crag", isRet = layerId === "retrieval", rowH = 20, right = 52, top = 4, H2 = top + items.length * rowH + 22;
+    var wide = layerId === "crag", isRet = layerId === "retrieval", rowH = 20, top = 4, H2 = top + items.length * rowH + 22;
+    var side = 0; items.forEach(function (r) { side = Math.max(side, (r.side || "").length); });
+    var right = 52 + (side ? Math.round(side * 6.4) + 16 : 0);
     var longest = 0; items.forEach(function (r) { longest = Math.max(longest, r.name.length); });
-    var W = wide ? 760 : 440, left = Math.min(wide ? 260 : 240, Math.max(60, Math.round(longest * 6.2 + 14)));
-    var svg = svgIn(container, label, W, H2, wide ? 520 : 340);
+    var W = side ? 880 : wide ? 760 : 440, left = Math.min(wide ? 260 : 240, Math.max(60, Math.round(longest * 6.2 + 14)));
+    var svg = svgIn(container, label, W, H2, side ? 640 : wide ? 520 : 340);
     var lo = Math.min(0, Math.min.apply(null, items.map(function (r) { return r.v - (r.ci || 0); })));
     var hi = Math.max(layerId === "crag" ? 40 : 100, Math.max.apply(null, items.map(function (r) { return r.v + (r.ci || 0); })));
     lo = Math.floor(lo / 10) * 10; hi = Math.ceil(hi / 10) * 10;
@@ -496,13 +503,15 @@ tr.no td { color: var(--faint); }
     items.forEach(function (r, k) {
       var y = top + k * rowH, x0 = x(Math.min(0, r.v)), x1 = x(Math.max(0, r.v));
       if (r.you) el("rect", { x: 0, y: y, width: W, height: rowH, rx: 4, fill: "var(--you)", "fill-opacity": 0.1 }, svg);
-      el("text", { x: left - 8, y: y + 14.5, "text-anchor": "end", class: r.you ? "lbl" : "", "font-weight": r.you ? 700 : 400 }, svg, r.name);
-      el("rect", { x: x0, y: y + 4, width: Math.max(2, x1 - x0), height: rowH - 8, rx: 3, fill: r.you ? "var(--you)" : (isRet && r.visual ? "var(--muted)" : "var(--neutral)") }, svg);
+      var g = r.out ? el("g", { opacity: 0.3 }, svg) : svg;
+      el("text", { x: left - 8, y: y + 14.5, "text-anchor": "end", class: r.you ? "lbl" : "", "font-weight": r.you ? 700 : 400 }, g, r.name);
+      el("rect", { x: x0, y: y + 4, width: Math.max(2, x1 - x0), height: rowH - 8, rx: 3, fill: r.you ? "var(--you)" : (isRet && r.visual ? "var(--muted)" : "var(--neutral)") }, g);
       if (r.you && r.ci) el("line", { x1: x(r.v - r.ci), x2: x(r.v + r.ci), y1: y + rowH / 2, y2: y + rowH / 2, stroke: "var(--fg)", "stroke-width": 2, "stroke-linecap": "round" }, svg);
-      var tx = el("text", { x: x(Math.max(0, r.v + (r.you ? r.ci || 0 : 0))) + 6, y: y + 14.5, class: r.you ? "lbl" : "", "font-weight": r.you ? 700 : 400 }, svg, r.v.toFixed(1) + (r.tie ? " =" : ""));
+      var tx = el("text", { x: x(Math.max(0, r.v + (r.you ? r.ci || 0 : 0))) + 6, y: y + 14.5, class: r.you ? "lbl" : "", "font-weight": r.you ? 700 : 400 }, g, r.v.toFixed(1) + (r.tie ? " =" : ""));
       if (r.tie) tx.setAttribute("fill", "var(--accent)");
+      if (r.side) el("text", { x: W - right + 52, y: y + 14.5, class: r.out ? "sidenote out" : "sidenote" }, svg, r.side);
       bindTip(el("rect", { x: 0, y: y, width: W, height: rowH, class: "hit" }, svg),
-        "<b>" + esc(r.name) + "</b><br>" + r.v.toFixed(1) + (r.you && r.ci ? " ± " + r.ci.toFixed(1) : "") + (r.tie ? "<br>inside your 95% CI" : "") +
+        "<b>" + esc(r.name) + "</b><br>" + r.v.toFixed(1) + (r.you && r.ci ? " ± " + r.ci.toFixed(1) : "") + (r.tie ? "<br>inside your 95% CI" : "") + (r.out ? "<br><b>Not comparable:</b> " + esc(r.long || r.side) : r.long ? "<br>" + esc(r.long) : "") + (r.side && !r.out ? "<br>" + esc(r.side) : "") +
         (isNum(r.w) ? "<br>weights " + group(r.w) + " MB" : "") + (r.note ? "<br>" + esc(r.note) : ""));
     });
   }
@@ -529,7 +538,7 @@ tr.no td { color: var(--faint); }
       gh.innerHTML = "<span>" + esc(layer.tag) + "</span><b>" + esc(layer.title) + "</b><small>" + esc(layer.how) + "</small>";
       rows.appendChild(gh);
       var packs = packsFor(layer);
-      var panel = document.createElement("div"); panel.className = "ranks" + (packs.length === 1 ? " one" : "");
+      var panel = document.createElement("div"); panel.className = "ranks" + (packs.length === 1 || layer.id === "retrieval" || layer.id === "e2e" ? " one" : "");
       var pubInfo = PUB[layer.id] || {}, cmp = CMP[layer.id] || {};
       packs.forEach(function (pack) {
         var m = (M[layer.id] || {})[pack], c = document.createElement("div"); c.className = "rankcard";
@@ -554,9 +563,8 @@ tr.no td { color: var(--faint); }
         var foot = "";
         var ex = (cmp.exclude || []).filter(function (e) { return (pubInfo.rows || []).some(function (r) { return r.name === e.name && isNum(r[pack]); }); });
         if (rk && ex.length) {
-          foot = '<details class="excl"' + (rk.n_comparable ? "" : " open") + "><summary>" + ex.length + " excluded row" + (ex.length === 1 ? "" : "s") + "</summary><ul>" +
-            ex.map(function (e) { var r = (pubInfo.rows || []).filter(function (q) { return q.name === e.name; })[0] || {};
-              return "<li>" + esc(e.name) + (isNum(r[pack]) ? " · " + r[pack].toFixed(1) : "") + " · " + esc(e.reason) + "</li>"; }).join("") + "</ul></details>";
+          foot = '<p class="allfit">Faded: ' + ex.length + " published row" + (ex.length === 1 ? "" : "s") + " that cannot run on " + esc(PF.label || "this board") +
+            " (not ranked against). Hover a bar for details.</p>";
         } else if (rk && cmp.note) {
           var mine = llmMine();
           foot = '<p class="allfit">' + rk.n_comparable + "/" + rk.n_comparable + " rows admissible: " + esc(cmp.note) + (mine.length ? " (yours: " + esc(mine.join(", ")) + ")" : "") + ".</p>";
@@ -571,6 +579,7 @@ tr.no td { color: var(--faint); }
       var hasCi = packs.some(function (p) { var m = (M[layer.id] || {})[p]; return m && m.ci95; });
       lg.innerHTML = '<span><i style="background:var(--you)"></i>You' + (hasCi ? ", line = 95% CI" : "") + "</span>" +
         (layer.id === "retrieval" ? '<span><i style="background:var(--muted)"></i>Visual retrievers</span><span><i style="background:var(--neutral)"></i>Text retrievers</span>' : '<span><i style="background:var(--neutral)"></i>Comparable published</span>') +
+        (layer.id === "retrieval" || layer.id === "e2e" ? '<span><i style="background:var(--neutral);opacity:0.3"></i>Does not fit this board (not ranked)</span>' : "") +
         (hasCi ? '<span><b style="color:var(--accent)">=</b> ∈ your CI</span>' : "");
       var wrapR = document.createElement("div"); wrapR.className = "rankwrap"; wrapR.appendChild(lg); wrapR.appendChild(panel);
       rows.appendChild(wrapR);
@@ -606,19 +615,19 @@ tr.no td { color: var(--faint); }
     html($("hwstats"), st.join(""));
     var lim = isNum(RS.ingest_limit_min) ? RS.ingest_limit_min : 60;
     html($("rule"), "<p><b>Rule.</b> Published row comparable ⇔ every component it would run on this host fits: " +
-      "<b>peak RSS ≤ the board profile's available memory</b> and <b>est. ingest (pack pages ÷ pages/min) ≤ " + lim + " min</b>." +
+      "<b>peak RSS ≤ the board profile's available memory</b> (weights for models too big to measure on a Pi 4). Ingest time is shown as a cost (pack pages ÷ pages/min), not a condition." +
       " Hosted components (API LLMs) are hardware-independent ⇒ always admissible. E2E rows include their retriever.</p>" +
       "<p>Constants (crb/hardware.py): peak RSS and pages/min per model measured once on " + esc(PF.measured_on || "a Pi 4") +
-      "; throughput " + esc(PF.throughput_from || "") + ". Models too big for that Pi: weights vs memory, and slower than a smaller same-mode model that already misses the limit. Profiles: " +
+      "; ingest times use " + esc(PF.throughput_from || "") + ". Models too big for that Pi: weights vs memory; their ingest time is a lower bound from the largest smaller model of the same input type. Profiles: " +
       esc(PFS.map(function (p) { return p.label.replace("Raspberry ", "") + " " + group(p.available_mb) + " MB"; }).join(" · ")) + ".</p>");
     var names = keys(RT), fit = names.filter(function (n) { return RT[n].fits; }).length;
     $("retrtitle").textContent = "Published retrievers on " + (PF.label || "this host") + " (" + fit + "/" + names.length + " fit)";
     names.sort(function (a, b) { return (RT[b].fits ? 1 : 0) - (RT[a].fits ? 1 : 0) || RT[a].weight_mb - RT[b].weight_mb; });
-    var t = '<table class="mt"><thead><tr><th>Retriever</th><th class="r">Params</th>' + "" + '<th class="r" title="checkpoint weights, MB">Weights</th>' + '<th class="r" title="peak RSS measured on a Pi 4, MB">Peak</th><th class="r" title="pages per minute on a Pi 4">pg/min</th>' + '<th class="r">Fits</th></tr></thead><tbody>';
+    var t = '<table class="mt"><thead><tr><th>Retriever</th><th class="r">Params</th>' + "" + '<th class="r" title="checkpoint weights, MB">Weights</th>' + '<th class="r" title="peak RSS measured on a Pi 4, MB">Peak</th><th class="r" title="time to index the largest pack on this board (pages ÷ pages/min measured on a Pi 4)">Index time</th>' + '<th class="r">Fits</th></tr></thead><tbody>';
     names.forEach(function (n) {
       var r = RT[n];
       t += '<tr class="' + (r.fits ? "" : "no") + '" title="' + esc(r.basis + ": " + r.reason) + '"><td>' + esc(n) + '</td><td class="r">' + fmtP(r.params_m) + "</td>" + "" + '<td class="r">' + group(r.weight_mb) + "</td>" +
-        '<td class="r">' + (isNum(r.vmhwm_mb) ? group(r.vmhwm_mb) : "–") + '</td><td class="r">' + (isNum(r.pages_per_min) ? (r.pages_per_min < 1 ? r.pages_per_min.toFixed(2) : f1(r.pages_per_min)) : "–") + "</td>" +
+        '<td class="r">' + (isNum(r.vmhwm_mb) ? group(r.vmhwm_mb) : "–") + '</td><td class="r">' + esc(r.cost ? r.cost.replace("fits · indexing here ", "") : "–") + "</td>" +
         '<td class="r">' + (r.fits ? "✓" : r.fits === false ? "✗" : "?") + "</td></tr>";
     });
     html($("retrtab"), t + "</tbody></table>");
