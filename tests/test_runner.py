@@ -72,7 +72,7 @@ def make_fake_modules(data: Path, calls: dict) -> dict:
 
     def build(run_dir, judge=True, mode="official"):
         calls["build"].append((Path(run_dir), judge, mode))
-        res = {"mode": mode, "ranks": {"retrieval.dev_vidore": {"rank": 3, "of": 9, "median": 50.0, "side": "above"}},
+        res = {"mode": mode, "ranks": {"retrieval.dev_vidore": {"rank": 3, "of": 9, "n_comparable": 8, "rank_all": 16, "of_all": 22}},
                "metrics": {"latency": {"first_token": {"p90": 123}}, "cost": {"measured": False}}}
         (Path(run_dir) / "results.json").write_text(json.dumps(res))
         return res
@@ -144,7 +144,7 @@ def test_smoke_run_all_four_axes(rig, capsys):
     assert (d / "report.html").exists() and (d / "summary.md").exists()
     assert (d / "health.csv").read_text().splitlines()[0] == "t,phase"
     out = capsys.readouterr().out
-    assert "rank 3 of 9" in out and "p90: 123 ms" in out and "not measured" in out and "report.html" in out
+    assert "rank 3/9 comparable" in out and "16/22" in out and "p90: 123 ms" in out and "not measured" in out and "report.html" in out
 
 
 def test_interrupt_then_resume_skips_done_work(rig, monkeypatch):
@@ -246,3 +246,17 @@ def test_plan_modes(rig, monkeypatch):
     assert off.sample_name == "class-v1" and len(off.packs["crag_task1"]["answer"]) == 40
     monkeypatch.setattr(packs, "load_questions", lambda pack: [{"qid": f"{pack}-{i}"} for i in range(55)])
     assert len(runner.build_plan("full").packs["vidore_v3_hr"]["answer"]) == 55
+
+
+def test_plan_custom_sample(rig, monkeypatch):
+    packs = sys.modules["crb.data.packs"]
+    asked = []
+    own = {"packs": {"vidore_v3_energy": {"retrieval": ["energy-1", "energy-2"], "answer": ["energy-1"]},
+                     "crag_tune": {"answer": [f"crag-{i}" for i in range(20)]}}}
+    monkeypatch.setattr(packs, "load_sample", lambda name: asked.append(name) or own)
+    p = runner.build_plan("official", sample="tune-validation")
+    assert asked[-1] == "tune-validation" and p.sample_name == "tune-validation"
+    assert p.count(1) == 2 and p.count(4) == 20
+    monkeypatch.setenv("CRB_SAMPLE", "tune-train")
+    assert runner.build_plan("smoke").sample_name == "tune-train (first 10 per axis)"
+    assert asked[-1] == "tune-train"

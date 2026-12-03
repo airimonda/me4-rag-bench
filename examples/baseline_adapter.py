@@ -360,7 +360,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.split("?")[0] == "/health":
-            self._json({"ok": True, "name": NAME, "version": VERSION})
+            self._json({"ok": True, "name": NAME, "version": VERSION,
+                        "resources": {"retriever": "BM25", "retriever_params_m": 0}})
         else:
             self._json({"error": "not found"}, 404)
 

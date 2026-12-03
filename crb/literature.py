@@ -39,6 +39,18 @@ _T9 = [
     ("ColSmol-256M", "visual", 46.0, 57.4),
 ]
 
+# Exact retriever sizes live in crb.models (from the Hugging Face checkpoints).
+from . import models as _models  # noqa: E402
+
+PARAMS_SOURCE = _models.SIZE_SOURCE
+
+# LLM behind each published answer row (from the row names; CRAG rows are the LLM itself).
+PUBLISHED_LLMS = {
+    "gold": "Gemini 3 Pro",
+    "e2e": "Gemini 3 Pro, Gemini 3 Flash, GPT-5.2, Kimi K2, Qwen3-VL-235B",
+    "crag": "GPT-4 Turbo, Llama 3 70B and 8B, Mixtral-8x7B, FLAN-T5-XXL, Llama 2, Falcon 40B",
+}
+
 # Table 3, gold-page (oracle) rows
 _T3_GOLD = [
     ("Gemini 3 Pro · text pages", 72.3, 80.9),
@@ -48,16 +60,17 @@ _T3_GOLD = [
 
 _INFERRED = "Retriever inferred from the table grouping (ColEmbed), not stated on the row."
 
-# Table 3, end-to-end rows: (name, HR, CS, note)
+# Table 3, end-to-end rows: (name, HR, CS, note, retrievers run by the pipeline)
+_CE, _JT = "ColEmbed-3B-v2", "Jina-v4 (text)"
 _T3_E2E = [
-    ("Gemini 3 Pro · Jina-v4 + rerank, text", 63.2, 80.9, None),
-    ("Gemini 3 Pro · hybrid + rerank", 64.8, 85.1, None),
-    ("Gemini 3 Pro · ColEmbed, text", 62.9, 82.3, None),
-    ("Kimi K2 · ColEmbed, text", 55.7, 81.4, None),
-    ("Gemini 3 Pro · ColEmbed, image", 65.4, 83.3, _INFERRED),
-    ("Gemini 3 Flash · ColEmbed, image", 63.8, 80.9, _INFERRED),
-    ("GPT-5.2 · ColEmbed, image", 66.0, 86.5, _INFERRED),
-    ("Qwen3-VL-235B · ColEmbed, image", 60.7, 86.0, _INFERRED),
+    ("Gemini 3 Pro · Jina-v4 + rerank, text", 63.2, 80.9, None, [_JT]),
+    ("Gemini 3 Pro · hybrid + rerank", 64.8, 85.1, None, [_CE, _JT]),
+    ("Gemini 3 Pro · ColEmbed, text", 62.9, 82.3, None, [_CE]),
+    ("Kimi K2 · ColEmbed, text", 55.7, 81.4, None, [_CE]),
+    ("Gemini 3 Pro · ColEmbed, image", 65.4, 83.3, _INFERRED, [_CE]),
+    ("Gemini 3 Flash · ColEmbed, image", 63.8, 80.9, _INFERRED, [_CE]),
+    ("GPT-5.2 · ColEmbed, image", 66.0, 86.5, _INFERRED, [_CE]),
+    ("Qwen3-VL-235B · ColEmbed, image", 60.7, 86.0, _INFERRED, [_CE]),
 ]
 
 # Table 11, Task 1 truthfulness %
@@ -78,7 +91,8 @@ PUBLISHED: dict = {
         "title": "retrieval nDCG@10, English queries",
         "metric": "nDCG@10",
         "source": f"{VIDORE_PAPER}, Table 9",
-        "rows": [{"name": n, "kind": k, HR: h, CS: c} for n, k, h, c in _T9],
+        "rows": [{"name": n, "kind": k, HR: h, CS: c, "params_m": round(_models.RETRIEVERS[n]["params"] / 1e6, 1),
+                  "weight_mb": round(_models.RETRIEVERS[n]["weight_bytes"] / 1e6, 1)} for n, k, h, c in _T9],
     },
     "gold": {
         "title": "% correct with the gold pages",
@@ -90,8 +104,8 @@ PUBLISHED: dict = {
         "title": "end-to-end % correct",
         "metric": "% correct",
         "source": f"{VIDORE_PAPER}, Table 3",
-        "rows": [dict({"name": n, "kind": "e2e", HR: h, CS: c}, **({"note": note} if note else {}))
-                 for n, h, c, note in _T3_E2E],
+        "rows": [dict({"name": n, "kind": "e2e", HR: h, CS: c, "retrievers": rt}, **({"note": note} if note else {}))
+                 for n, h, c, note, rt in _T3_E2E],
     },
     "crag": {
         "title": "truthfulness (accuracy − hallucination)",
@@ -121,5 +135,8 @@ def rows(layer: str, pack: str) -> list[dict]:
             d = {"name": r["name"], "value": r[pack], "kind": r.get("kind")}
             if r.get("note"):
                 d["note"] = r["note"]
+            for k in ("params_m", "weight_mb", "retrievers"):
+                if r.get(k) is not None:
+                    d[k] = r[k]
             out.append(d)
     return out

@@ -98,16 +98,16 @@ What happens, in order:
 
 Questions go one at a time, so one answer never slows another. The first 3 questions after each ingest are scored but left out of the speed numbers (a system is slow when it is cold).
 
-Time and cost for the official run:
+Time and cost of one measured official run (Pi 4, BM25 + minimax-m3.1-flash; yours depends on your system):
 
-| | Value |
+| | Measured |
 |---|---|
-| Time on a Pi 4 | about 1.5 hours |
-| Tokens | about 8 million |
-| Your system (flash-class model such as minimax-m3.1-flash) | about $3.40 |
-| Judges | about $1.90, paid by the class key |
+| Wall time | 4 h 12 min (time ≈ answers × your mean answer time + ingest) |
+| System tokens | 9.60 M in, 0.61 M out |
+| System cost | USD 1.12 |
+| Judges | USD 1.45, paid by the class key (same for every system) |
 
-A bigger model costs more. `crb run --full` runs every question and costs about three times more. Use it only if you want smaller error bars.
+`crb run --full` judges 533 + 533 ViDoRe and 1,335 CRAG answers: ≈ USD 4.0 for the judges and about 3× the official run's system tokens. Use it only if you want smaller error bars. To estimate your own spend, run `--smoke` and multiply the report's per-answer tokens by the mode's answer counts (see README, "Runtime and token spend").
 
 You can press Ctrl-C at any time. Everything done so far is kept.
 
@@ -139,7 +139,7 @@ Another option is `crb serve` on the Pi, which prints a link like `http://192.16
 
 In the report:
 
-- For each test you see your number, your rank among the published systems, and whether you are above or below their median.
+- For each test you see your number, your rank among the published systems comparable to your Pi, how many of them fall inside your 95% CI, and your rank in the full published table.
 - The bar next to a score is the 95% error bar (we ran a sample, not every question).
 - Speed shows p50 and p90. p90 is the time 9 in 10 answers beat.
 - The diagnosis tells you if misses came from retrieval, generation, or the two together.
@@ -152,6 +152,20 @@ In the report:
 crb score runs/12/20261127-101500      # judge again (cached judgments are free)
 crb report runs/12/20261127-101500     # rebuild the report only
 ```
+
+## 11. Tune on your own data, not on the benchmark
+
+Do not tune your system on the class sample: its score then stops meaning anything. Build your own
+packs in the same format (for example other ViDoRe V3 domains, or the CRAG validation split) in a
+separate data folder, write `samples/<name>.json` there in the class-v1 format
+(`{"seed": ..., "packs": {"<pack>": {"retrieval": [...], "answer": [...]}}}`), and run:
+
+```
+CRB_DATA=~/my-tune-data crb run --sample <name>
+```
+
+Packs whose name contains `crag` are scored on the CRAG axis, the others on the ViDoRe axes. Runs
+on a custom sample are marked "not comparable" and show no published ranks.
 
 ## Good habits
 

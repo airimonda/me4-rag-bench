@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+import os
 import platform
 import shutil
 import subprocess
@@ -70,11 +71,17 @@ def _dev_present() -> bool:
     return (d / "samples" / "dev.json").exists() and (d / "packs" / "dev_vidore").is_dir()
 
 
-def build_plan(mode: str) -> Plan:
-    """Choose the questions for a mode. smoke = dev packs if present, else 10 per axis of class-v1."""
+def build_plan(mode: str, sample: str | None = None) -> Plan:
+    """Choose the questions for a mode. smoke = dev packs if present, else 10 per axis of class-v1.
+
+    `sample` (or $CRB_SAMPLE, set by `--sample`) replaces class-v1 with samples/<sample>.json, for
+    tuning and validation sets that must stay apart from the class sample."""
     packs = _packs()
+    custom = sample or os.environ.get("CRB_SAMPLE") or None
     try:
-        if mode == "smoke" and _dev_present():
+        if custom:
+            name = custom
+        elif mode == "smoke" and _dev_present():
             name = "dev"
         else:
             name = "class-v1"
@@ -94,7 +101,7 @@ def build_plan(mode: str) -> Plan:
             retr, ans = retr[:10], ans[:10]
         plan.packs[pack] = {"retrieval": retr, "answer": ans}
     if mode == "smoke" and name != "dev":
-        plan.sample_name = "class-v1 (first 10 per axis)"
+        plan.sample_name = f"{name} (first 10 per axis)"
     return plan
 
 
@@ -196,6 +203,8 @@ def pi_info() -> dict:
         for line in Path("/proc/meminfo").read_text().splitlines():
             if line.startswith("MemTotal:"):
                 info["mem_total_mb"] = round(int(line.split()[1]) / 1024)
+            elif line.startswith("MemAvailable:"):
+                info["mem_available_mb"] = round(int(line.split()[1]) / 1024)
     except (OSError, ValueError):
         pass
     return info
@@ -427,7 +436,7 @@ _MAIN_METRIC = {"retrieval": ("ndcg10", "nDCG@10"), "gold": ("acc", "accuracy"),
 
 
 def print_summary(results: dict, run_dir: Path) -> None:
-    """Terminal summary: rank and above/below median per test, latency p90, cost, peak temperature."""
+    """Terminal summary: rank among comparable published rows per test, latency p90, cost, peak temperature."""
     m = results.get("metrics", {}) or {}
     print("\n=== Results ===")
     ranks = results.get("ranks", {}) or {}
@@ -436,8 +445,13 @@ def print_summary(results: dict, run_dir: Path) -> None:
         metric, label = _MAIN_METRIC.get(axis, (None, ""))
         val = (m.get(axis, {}).get(pack, {}) or {}).get(metric)
         val_s = f"{label} {val:g}  " if isinstance(val, (int, float)) else ""
-        side = {"above": "above", "below": "below", "at": "at"}.get(r.get("side"), "?")
-        print(f"  {key:<34} {val_s}rank {r.get('rank')} of {r.get('of')}  ({side} the published median {r.get('median')})")
+        ties = len(r.get("tied") or [])
+        extra = f", {ties} within 95% CI" if r.get("ci95") else ""
+        if not r.get("n_comparable"):
+            print(f"  {key:<34} {val_s}no comparable published row on this machine")
+        else:
+            print(f"  {key:<34} {val_s}rank {r.get('rank')}/{r.get('of')} comparable{extra}"
+                  f"  (all published: {r.get('rank_all')}/{r.get('of_all')})")
     if not ranks:
         print("  (no ranks available)")
     p90 = ((m.get("latency", {}) or {}).get("first_token") or {}).get("p90")

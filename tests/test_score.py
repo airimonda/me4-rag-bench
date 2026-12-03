@@ -290,19 +290,23 @@ def test_literature_values_verbatim():
     assert json.dumps(p)  # JSON-ready
 
 
-def test_rank_and_median():
-    pub = [r["value"] for r in literature.rows("retrieval", HR)]
-    r = R.rank_in(55.0, pub)
-    higher = sum(1 for v in pub if v > 55.0)
-    assert r["rank"] == higher + 1 == 10 and r["of"] == 22
-    assert r["median"] == round(statistics.median(pub), 2)
-    assert r["side"] == ("above" if 55.0 > statistics.median(pub) else "below")
-    assert R.rank_in(100.0, pub)["rank"] == 1
-    assert R.rank_in(0.0, pub)["rank"] == 22
-    med = statistics.median(pub)
-    assert R.rank_in(med, pub)["side"] == "at"
-    crag = R.rank_in(21.5, [r["value"] for r in literature.rows("crag", CRAG)])
-    assert crag["rank"] == 1 and crag["of"] == 9 and crag["side"] == "above"
+def test_rank_among_comparable_and_ties():
+    pub = literature.rows("retrieval", HR)
+    r = R.rank_in(55.0, pub, all_rows=pub)
+    higher = sum(1 for x in pub if x["value"] > 55.0)
+    assert r["rank"] == higher + 1 == 10 and r["of"] == 22 and r["rank_all"] == 10 and r["of_all"] == 22
+    assert "median" not in r and "side" not in r
+    assert R.rank_in(100.0, pub)["rank"] == 1 and R.rank_in(0.0, pub)["rank"] == 22
+    assert r["best"]["name"] == "ColEmbed-3B-v2" and r["best"]["delta"] == round(55.0 - 65.4, 2)
+    small = [x for x in pub if x["name"] in ("BM25S", "LFM2-350M", "Mxbai Edge 32M")]
+    s = R.rank_in(50.1, small, all_rows=pub)
+    assert s["rank"] == 3 and s["of"] == 4 and s["n_comparable"] == 3 and s["rank_all"] == 16
+    crag = literature.rows("crag", CRAG)
+    c = R.rank_in(28.0, crag, ci=16.8)
+    assert c["rank"] == 1 and c["tied"] == [] and len(c["lower"]) == 8      # CI lower bound 11.2 > 7.7
+    c2 = R.rank_in(10.0, crag, ci=5.0)
+    assert c2["tied"] == ["GPT-4 Turbo"] and c2["higher"] == [] and "Llama 3 70B" in c2["lower"]
+    assert R.rank_in(1.0, [], ci=1.0)["n_comparable"] == 0
     assert literature.rows("retrieval", "dev_vidore") == []
 
 
@@ -483,8 +487,8 @@ def test_build_full_run(tmp_path, monkeypatch, fake_judge):
     assert cost["judge_usd"] == pytest.approx(0.026)
     # ranks
     rk = res["ranks"]
-    assert rk[f"e2e.{HR}"]["rank"] == 8 and rk[f"e2e.{HR}"]["of"] == 9 and rk[f"e2e.{HR}"]["side"] == "below"
-    assert rk[f"gold.{HR}"]["rank"] == 1 and rk[f"gold.{HR}"]["side"] == "above"
+    assert rk[f"e2e.{HR}"]["rank_all"] == 8 and rk[f"e2e.{HR}"]["of_all"] == 9
+    assert rk[f"gold.{HR}"]["rank"] == 1 and rk[f"gold.{HR}"]["n_comparable"] == 3   # hosted LLM rows always admissible
     assert rk[f"crag.{CRAG}"]["rank"] == 1
     assert f"retrieval.{HR}" in rk and f"gold.{CS}" not in rk
     # worst answers

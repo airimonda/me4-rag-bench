@@ -1,8 +1,10 @@
-# me4-rag-bench
+# Machine Exercise 4 Benchmark (me4-rag-bench)
 
 `crb` is a benchmark for document question-answering (RAG) systems running on a Raspberry Pi. It evaluates a system through a small HTTP interface, scores it on open datasets that have published results, and produces an offline report that places the run within those published results.
 
-Each run reports four layers of answer quality, latency measured on the device, token cost, and device health (temperature, throttling, power, CPU and memory) sampled once per second. Results are expressed as a rank and as a position relative to the median of the published systems on the same data, metric and judge.
+Each run reports four layers of answer quality, latency measured on the device (split into local compute and LLM wait), token cost, and device health (temperature, throttling, power, CPU and memory) sampled once per second.
+
+Results are ranked only against published systems that are **comparable to the host**: every component a published system would run on the device must fit the run's **board profile** (Raspberry Pi 4 with 4 or 8 GB, Raspberry Pi 5 with 4, 8 or 16 GB). Each profile is a fixed set of constants: memory available to the system, plus peak memory and encode speed per published retriever measured once on a Pi 4 (see [docs/METHOD.md](docs/METHOD.md#resources-and-comparability)). The same board and RAM always get the same comparable rows. Ties are published values inside the run's 95% confidence interval; there is no median reference. Rows that are not comparable are still listed, with the reason.
 
 > **Required before use:** your system must be wrapped in an *adapter*, a small HTTP server on the Pi that exposes four endpoints. The benchmark cannot run without it. See [Before you start](#before-you-start-an-adapter-is-required).
 
@@ -11,7 +13,8 @@ Each run reports four layers of answer quality, latency measured on the device, 
 - **Architecture-agnostic.** Any system that implements four HTTP endpoints can be evaluated, whether it uses text chunks, page images, tool-using agents, long context or a knowledge graph.
 - **Comparable with the literature.** Datasets, metrics and judges follow ViDoRe V3 and CRAG, so scores can be read against the published tables.
 - **Layered diagnosis.** Retrieval, generation with the correct pages, and the full pipeline are scored separately, and every question is attributed to the layer that failed.
-- **Measured on the device.** Latency, ingest time and resource use are recorded on the Pi itself; token use is counted by a local proxy rather than self-reported.
+- **Measured on the device.** Latency, ingest time and resource use are recorded on the Pi itself; token use is counted by a local proxy rather than self-reported. Each answer's time is split into local compute and LLM wait.
+- **Hardware-aware comparison.** The published rows a run is ranked against are chosen from the board profile (Pi 4 or Pi 5, RAM size): a retriever counts only if its peak memory fits and it could ingest a pack within the 60-minute limit on that board.
 - **Plug and play.** One install script, an interactive wizard, pre-flight checks, resumable runs and a self-contained HTML report.
 
 ## Before you start: an adapter is required
@@ -190,6 +193,13 @@ Use `tmux` for long runs so that a dropped SSH session does not stop the run. Th
 | Cost | What does a run cost? | Tokens and USD per answer | Local token proxy |
 | Device health | Does the device stay within limits? | Peak temperature, time throttled, under-voltage, CPU, memory | 1 Hz sampler |
 
+### Report layout
+
+1. **Latency breakdown:** local compute vs LLM wait per answer, TTFT, ingest, retrieval, TCP connect time to the LLM provider.
+2. **Hardware profile and comparability rule:** host board, cores, MemTotal, the board profile, and every published retriever with exact params, weight size, peak memory, pages/min and whether it fits the profile.
+3. **Results vs comparable published systems:** per test, rank among comparable rows, rows inside the 95% CI, gap to the best comparable row, and rank in the full table; excluded rows listed with the reason.
+4. **Pi health**, 5. **Failure diagnosis**, 6. **Cost**, 7. **Worst answers**, 8. **Files**.
+
 The official run uses a fixed stratified sample (`class-v1`, seed 7). Accuracy figures carry 95% bootstrap intervals with a finite-population correction. Formulas, judge configuration, sampling and deviations from the original papers are documented in [docs/METHOD.md](docs/METHOD.md).
 
 ## Datasets
@@ -215,9 +225,83 @@ See [datasets/LICENSES.md](datasets/LICENSES.md). CRAG data may be used for non-
 | `proxy.jsonl` | Model calls with tokens and cost |
 | `run.log` | Run log |
 
-## Runtime and cost
+## Runtime and token spend
 
-An official run takes about 1.5 hours on a Raspberry Pi 4 and uses about 8 million tokens. With a flash-class model the system under test costs about USD 3.40, and judging costs about USD 1.90. Details are in [docs/GUIDE.md](docs/GUIDE.md).
+Spend has two parts: **your system's** LLM tokens (depend on your prompts and model) and the **judges'** (fixed by the benchmark). Retrieval (layer 1) uses no LLM tokens unless your `/retrieve` calls one. All figures below are measured with the token proxy and the judges' billing on real runs; projections multiply measured per-answer rates by question counts.
+
+### Judges (same for every system)
+
+| Judge | Used for | Measured cost per answer |
+|---|---|---|
+| GPT-5.2 (ViDoRe prompt) | Layers 2 and 3, one call per answer | ≈ USD 0.0030 |
+| GPT-3.5-turbo + Llama 3.1 70B (CRAG auto-eval) | Layer 4, two calls per answer; exact matches are scored by rule for free (≈ 17%) | ≈ USD 0.00063 |
+
+| Mode | Answers judged | Judge cost |
+|---|---|---|
+| `--official` (`class-v1`) | 200 + 200 ViDoRe, 400 CRAG | USD 1.45 (measured) |
+| `--full` | 533 + 533 ViDoRe, 1,335 CRAG | ≈ USD 4.0 (projected) |
+
+### System under test: reference measurements
+
+One student system on a Raspberry Pi 4 (4 GB): BM25 retrieval, `minimax/minimax-m3.1-flash` via OpenRouter for answers.
+
+| Run | Answers (L2 / L3 / L4) | Input tokens | Output tokens | System cost | Judge cost | Wall time |
+|---|---|---|---|---|---|---|
+| `--official`, `class-v1` | 194 / 194 / 397 | 9.60 M | 0.61 M | USD 1.12 | USD 1.45 | 4 h 12 min |
+| Custom light sample (30 + 30 ViDoRe, 100 CRAG) | 54 / 54 / 97 | 3.26 M | 0.45 M | USD 1.18 | USD 0.41 | 1 h 03 min |
+
+The light run's system cost includes USD 0.97 for page-image reading during ingest (`google/gemini-3.5-flash-lite`, 390 calls, 0.83 M tokens); its answering cost was USD 0.22.
+
+Measured tokens per answer for this system (official run):
+
+| Layer | Input | Output |
+|---|---|---|
+| L2, gold pages | ≈ 6,000 | ≈ 630 |
+| L3, end to end | ≈ 11,700 | ≈ 790 |
+| L4, CRAG (five web pages) | ≈ 15,600 | ≈ 840 |
+
+Projected for a `--full` run of the same system: ≈ 32 M tokens and ≈ USD 3.5 for the system, plus ≈ USD 4.0 for the judges.
+
+### Spend by answer model
+
+Same system, same measured tokens per answer (official run: 9.75 M in, 0.62 M out; full run: 30.2 M in, 1.9 M out), priced at each model's OpenRouter list price (USD, retrieved 2026-12-02). Judge cost is extra and the same for every model (official USD 1.45, full ≈ USD 4.0).
+
+| Answer model (OpenRouter id) | USD / M in | USD / M out | Official run | Full run |
+|---|---|---|---|---|
+| `minimax/minimax-m3.1-flash` | 0.15 | 0.60 | 1.84 | 5.66 |
+| `deepseek/deepseek-v4-flash` | 0.12 | 0.17 | 1.28 | 3.94 |
+| `qwen/qwen3.8-flash` | 0.15 | 0.47 | 1.75 | 5.41 |
+| `z-ai/glm-5.3-flash` | 0.15 | 0.50 | 1.77 | 5.47 |
+| `google/gemini-3.5-flash-lite` | 0.30 | 2.50 | 4.48 | 13.76 |
+| `openai/gpt-5-mini` | 0.25 | 2.00 | 3.68 | 11.31 |
+| `anthropic/claude-haiku-5.5` | 0.10 | 0.50 | 1.29 | 3.96 |
+| `meta-llama/llama-3.3-70b-instruct` | 0.59 | 0.79 | 6.25 | 19.30 |
+| `openai/gpt-5.4-mini` | 0.75 | 4.50 | 10.11 | 31.11 |
+| `moonshotai/kimi-k2.6` | 0.65 | 3.41 | 8.46 | 26.04 |
+| `google/gemini-3.5-flash` | 1.50 | 9.00 | 20.22 | 62.21 |
+| `x-ai/grok-4.7` | 2.00 | 6.00 | 23.23 | 71.66 |
+| `anthropic/claude-sonnet-5.5` | 2.00 | 10.00 | 25.72 | 79.18 |
+| `openai/gpt-5.2` | 1.75 | 14.00 | 25.76 | 79.17 |
+| `google/gemini-3.1-pro-preview` | 2.00 | 12.00 | 26.96 | 82.95 |
+| `anthropic/claude-opus-5.5` | 4.00 | 20.00 | 51.44 | 158.37 |
+| `openai/gpt-5.5` | 5.00 | 30.00 | 67.40 | 207.37 |
+
+Read these as order-of-magnitude figures:
+
+- **List price vs billed:** the measured run was billed USD 1.13 for `minimax/minimax-m3.1-flash`, below its USD 1.84 list-price estimate, because of provider prompt caching. Other models may get similar discounts.
+- **Tokenizers differ:** the same prompt can be ±20% tokens on another model.
+- **Reasoning models** also bill hidden reasoning tokens as output; with long reasoning, real cost can be several times the table.
+- **Not included:** ingest-time LLM calls (for example page-image captioning; USD 0.97 in the light run).
+
+Regenerate for your own run and models: `python3 scripts/estimate_spend.py RUN_DIR --models openai/gpt-5-mini,qwen/qwen3.8-flash` (fetches live prices).
+
+### Estimating your own spend
+
+1. Run `crb remote ... --smoke` (10 questions per test).
+2. Read tokens and USD per answer from the report's Cost section (or `results.json` → `metrics.cost`).
+3. Multiply by the answer counts of the mode (official: 200 / 200 / 400; full: 533 / 533 / 1,335), add ingest-time LLM calls if your system makes any, and add the judge cost above.
+
+Wall time scales with your per-answer latency: answers are sent one at a time, so time ≈ number of answers × your mean answer time + ingest.
 
 ## Documentation
 

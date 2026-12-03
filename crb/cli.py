@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -15,6 +16,9 @@ def _add_mode_flags(p: argparse.ArgumentParser) -> None:
     g.add_argument("--smoke", action="store_true", help="quick test run (not comparable with the papers)")
     g.add_argument("--official", action="store_true", help="the class sample, judged like the papers (default)")
     g.add_argument("--full", action="store_true", help="every question of every dataset")
+    p.add_argument("--sample", metavar="NAME",
+                   help="use samples/NAME.json from the data folder instead of the class sample "
+                        "(for your own tuning/validation sets; such runs are not comparable)")
 
 
 def _mode_of(args) -> str:
@@ -51,9 +55,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("run_dir")
     s.add_argument("--judge-model", help="override the judge model")
     s.add_argument("--no-judge", action="store_true", help="score what needs no judge (retrieval) only")
+    _add_declare_flags(s)
 
     rp = sub.add_parser("report", help="rebuild report.html and summary.md from results.json")
     rp.add_argument("run_dir")
+    _add_declare_flags(rp)
 
     sv = sub.add_parser("serve", help="serve the runs folder read-only so you can open the report from your laptop")
     sv.add_argument("run_dir", nargs="?")
@@ -78,6 +84,18 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _add_declare_flags(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--retriever", help="name of your retriever, for the resource section (e.g. BM25)")
+    p.add_argument("--retriever-params-m", type=float, metavar="M",
+                   help="retriever size in millions of parameters (0 for BM25); overrides /health")
+
+
+def _save_declared(d: Path, args) -> None:
+    if getattr(args, "retriever", None) is not None or getattr(args, "retriever_params_m", None) is not None:
+        from .score import resources
+        resources.write_override(d, args.retriever, args.retriever_params_m)
+
+
 def _add_remote_flags(p: argparse.ArgumentParser) -> None:
     from .remote import DEFAULT_REMOTE_DIR
     p.add_argument("--dir", default=DEFAULT_REMOTE_DIR, help=f"repo folder on the Pi (default {DEFAULT_REMOTE_DIR})")
@@ -94,6 +112,8 @@ def _cmd_remote(args) -> int:
         run_args += ["--adapter", args.adapter]
     if args.no_judge:
         run_args.append("--no-judge")
+    if getattr(args, "sample", None):
+        run_args += ["--sample", args.sample]
     return remote.remote_run(args.host, run_args, args.dir, Path(args.to).expanduser() if args.to else None,
                              not args.no_open)
 
@@ -157,6 +177,7 @@ def _cmd_score(args) -> int:
     d, sess = _load_run(args.run_dir)
     if sess is None:
         return 2
+    _save_declared(d, args)
     results = runner.score_and_report(d, sess.get("mode") or "official", not args.no_judge, None, args.judge_model)
     if results is None:
         return 1
@@ -172,6 +193,19 @@ def _cmd_report(args) -> int:
     except (OSError, ValueError):
         print(f"{d} has no usable results.json. Run `crb score {d}` first.")
         return 2
+    _save_declared(d, args)
+    try:  # refresh the resource section; it needs no judge (older results.json files lack it)
+        from . import literature
+        from .score import resources
+        results["published"] = literature.published()  # same values, plus retriever sizes
+        results.setdefault("metrics", {})["resources"] = resources.from_run_dir(
+            d, results.get("session") or {}, results["metrics"])
+        if results.get("mode") != "smoke":
+            from .score.results import compute_ranks
+            results["ranks"] = compute_ranks(results["metrics"], results["metrics"]["resources"].get("comparable"))
+        (d / "results.json").write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001
+        print(f"Could not refresh the resource section ({type(exc).__name__}: {exc}).")
     rc = 0
     for mod, what in (("crb.report.html", "report.html"), ("crb.report.summary", "summary.md")):
         try:
@@ -200,6 +234,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     config.load_env_files()
+    if getattr(args, "sample", None):
+        os.environ["CRB_SAMPLE"] = args.sample
     try:
         if args.cmd is None:
             return _cmd_wizard()
